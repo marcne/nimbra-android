@@ -56,6 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.riangle.nimbra.BuildConfig
 import com.riangle.nimbra.R
+import com.riangle.nimbra.design.ShortScreen
+import com.riangle.nimbra.design.rememberHidesOnScroll
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import com.riangle.nimbra.core.AttachmentInfo
 import com.riangle.nimbra.core.MailMessage
 import com.riangle.nimbra.core.Mailbox
@@ -227,7 +235,8 @@ fun ThreadScreen(
         if (inTrash) deleting = true else scope.launch { model.trash(key) }
     }
 
-    Box(Modifier.fillMaxSize().background(colors.bgList)) {
+    val hides = rememberHidesOnScroll(key)
+    Box(Modifier.fillMaxSize().background(colors.bgList).nestedScroll(hides)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             val more: @Composable (() -> Unit) -> Unit = { close ->
                 More(
@@ -276,7 +285,7 @@ fun ThreadScreen(
                     .fillMaxWidth()
                     .padding(horizontal = layout.margin)
                     .padding(
-                        top = layout.top,
+                        top = if (ShortScreen.on) 6.dp else layout.top,
                         bottom = 24.dp + when {
                             layout.hasActionBar -> ThreadActionBarMeasures.height + TabBarMeasures.bottomGap
                             column?.bottom != null -> QuickReplyMeasures.height
@@ -284,7 +293,7 @@ fun ThreadScreen(
                         },
                     )
                     .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(ThreadLayout.spacing),
+                verticalArrangement = Arrangement.spacedBy(if (ShortScreen.on) 8.dp else ThreadLayout.spacing),
             ) {
                 if (row == null) return@Column
                 // Beside the list, the subject leads the page (iOS: SubjectTitle).
@@ -299,7 +308,7 @@ fun ThreadScreen(
                 }
                 val thread = (opened ?: OpenedThread(row)).let { if (showingAside) it.withAside else it }
                 val mine = state.ownAddresses.map { it.lowercase() }.toSet()
-                Participants(
+                if (!ShortScreen.on || thread.messages.size < 2) Participants(
                     thread.participants, maxOf(row.messageCount.toInt(), thread.messages.size), mine,
                     authenticity = thread::senderAuthenticity, ownCopy = thread::wroteOwnCopy,
                 )
@@ -333,6 +342,7 @@ fun ThreadScreen(
             column.bottom?.let { bottom -> Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { bottom() } }
         }
         if (row != null && layout.hasActionBar) {
+            AnimatedVisibility(!hides.isHidden, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it * 2 } + fadeIn(), exit = slideOutVertically { it * 2 } + fadeOut()) {
             ThreadActionBar(
                 actions = listOf(
                     BarAction(NimbraIcon.Done, stringResource(R.string.done)) { scope.launch { model.markDoneFromThread(key) } },
@@ -342,10 +352,10 @@ fun ThreadScreen(
                     BarAction(NimbraIcon.Forward, stringResource(R.string.forward)) { model.startAnswer(Answer.Forward, key) },
                 ),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = TabBarMeasures.bottomGap + (TabBarMeasures.height - ThreadActionBarMeasures.height) / 2),
             )
+            }
         }
     }
 
@@ -392,7 +402,7 @@ private fun Header(
     val colors = NimbraTheme.colors
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = FloatingChrome.margin, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = FloatingChrome.margin, vertical = if (ShortScreen.on) 2.dp else 6.dp),
         horizontalArrangement = Arrangement.spacedBy(FloatingChrome.itemGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {

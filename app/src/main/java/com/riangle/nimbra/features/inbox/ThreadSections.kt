@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
+import com.riangle.nimbra.design.ShortScreen
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.ThreadRow
 import com.riangle.nimbra.design.LocalAccountStripes
@@ -155,7 +156,7 @@ private fun rowActions(items: List<RowMenuItem>, swipes: List<SwipeAction>): Lis
 
 @Composable
 private fun SectionHeaderRow(@StringRes title: Int) {
-    SectionHeader(stringResource(title), Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 6.dp))
+    SectionHeader(stringResource(title), Modifier.padding(start = 20.dp, end = 20.dp, top = if (ShortScreen.on) 4.dp else 8.dp, bottom = if (ShortScreen.on) 2.dp else 6.dp))
 }
 
 /** The overline's words. */

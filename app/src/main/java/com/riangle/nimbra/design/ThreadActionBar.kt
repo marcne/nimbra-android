@@ -49,6 +49,6 @@ fun ThreadActionBar(actions: List<BarAction>, modifier: Modifier = Modifier) {
 /** The action bar's sizes: 330 by 56, as the system's bottom bar had them on iOS. */
 object ThreadActionBarMeasures {
     val actionWidth = 64.dp
-    val actionHeight = 48.dp
-    val height = actionHeight + 8.dp
+    val actionHeight get() = if (ShortScreen.on) 42.dp else 48.dp
+    val height get() = actionHeight + 8.dp
 }

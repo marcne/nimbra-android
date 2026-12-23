@@ -79,11 +79,13 @@ private fun TabItem(item: TabBarItem, isSelected: Boolean, onClick: () -> Unit) 
             .background(background)
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { selected = isSelected }
-            .padding(horizontal = TabBarMeasures.itemPadding),
+            .padding(horizontal = TabBarMeasures.itemPadding)
+            // The glyph and the name sit high by their ink: half of this centres them.
+            .padding(top = if (ShortScreen.on) 1.dp else 0.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(if (ShortScreen.on) 1.dp else 3.dp, Alignment.CenterVertically),
     ) {
-        Icon(item.icon, size = 22.dp, tint = tint)
+        Icon(item.icon, size = if (ShortScreen.on) 20.dp else 22.dp, tint = tint)
         Text(item.title, style = NimbraTextStyle.Tab.style, color = tint, maxLines = 1)
     }
 }
@@ -112,7 +114,7 @@ private const val ComposeOpacity = 0.82f
 
 /** The tab bar's measures, from the kit (iOS/Tab Bar). */
 object TabBarMeasures {
-    val height = 62.dp
+    val height get() = if (ShortScreen.on) 50.dp else 62.dp
     val inset = 4.dp
     /** An item's width, or wider when its name needs it (Russian "Почтовые ящики"). */
     val itemWidth = 88.dp
@@ -121,5 +123,5 @@ object TabBarMeasures {
     /** From the screen's sides. */
     val margin = 20.dp
     /** Above the system's navigation bar. */
-    val bottomGap = 8.dp
+    val bottomGap get() = if (ShortScreen.on) 6.dp else 8.dp
 }

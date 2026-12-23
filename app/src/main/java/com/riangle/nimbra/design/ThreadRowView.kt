@@ -164,9 +164,9 @@ fun ThreadRowView(
             },
     ) {
         if (row.unread) {
-            Box(Modifier.offset(x = 7.dp, y = 29.dp).size(7.dp).background(colors.accent, CircleShape))
+            Box(Modifier.offset(x = 7.dp, y = if (ShortScreen.on) 26.dp else 29.dp).size(7.dp).background(colors.accent, CircleShape))
         }
-        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(horizontal = 20.dp, vertical = if (ShortScreen.on) 9.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AnimatedVisibility(
                 visible = check != null,
                 enter = expandHorizontally(tween(200), expandFrom = Alignment.Start) + fadeIn(tween(200)),

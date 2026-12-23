@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
+import com.riangle.nimbra.design.ShortScreen
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.features.mailboxes.rowMenuItems
 import com.riangle.nimbra.core.SplitCategory
@@ -117,7 +118,7 @@ fun InboxScreen(
                         onFilter = onFilter,
                         onAddAccount = onAddAccount,
                         onSettings = onSettings,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = if (ShortScreen.on) 2.dp else 6.dp),
                         titleLeads = titleLeads,
                         onMarkAllRead = onMarkAllRead,
                         onSelect = if (selecting != null && key != null && shown.isNotEmpty()) ({ selecting.begin(key, null) }) else null,
@@ -128,7 +129,7 @@ fun InboxScreen(
         PullToCheckBox(onCheck = onRefresh, modifier = Modifier.weight(1f), state = pull) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomInset)) {
                 if (chips) {
-                    item(key = "chips") { SplitChips(state, onSplit, Modifier.padding(top = 12.dp, bottom = 16.dp)) }
+                    item(key = "chips") { SplitChips(state, onSplit, if (ShortScreen.on) Modifier.padding(top = 8.dp, bottom = 6.dp) else Modifier.padding(top = 12.dp, bottom = 16.dp)) }
                 }
                 when {
                     threads.isNotEmpty() -> {

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -39,6 +40,9 @@ import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.riangle.nimbra.R
+import com.riangle.nimbra.design.ShortScreen
+import com.riangle.nimbra.design.rememberHidesOnScroll
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.riangle.nimbra.app.keyboard.LocalMailKeys
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.ThreadRow
@@ -59,7 +63,6 @@ import com.riangle.nimbra.features.search.SearchScreen
 import com.riangle.nimbra.features.labels.LabelEditing
 import com.riangle.nimbra.model.undoToast
 import com.riangle.nimbra.model.cancelToast
-import com.riangle.nimbra.features.thread.ThreadScreen
 import com.riangle.nimbra.model.AddAccountStart
 import com.riangle.nimbra.model.AppModel
 import com.riangle.nimbra.model.AppState
@@ -163,7 +166,8 @@ fun MainTabs(model: AppModel, state: AppState) {
         model.notifiedThreadShown()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val hides = rememberHidesOnScroll(entry?.id)
+    Box(Modifier.fillMaxSize().nestedScroll(hides)) {
         NavHost(nav, startDestination = InboxTab) {
             navigation<InboxTab>(startDestination = InboxRoute) {
                 composable<InboxRoute> {
@@ -186,7 +190,14 @@ fun MainTabs(model: AppModel, state: AppState) {
                 }
                 composable<InboxThreadRoute> { back ->
                     val route = back.toRoute<InboxThreadRoute>()
-                    ThreadScreen(model, state, ThreadKey(route.accountId, route.threadId)) { nav.popBackStack() }
+                    PhoneThread(
+                        model, state, ThreadKey(route.accountId, route.threadId),
+                        list = remember(back.id) { ListChoice.Inbox.takeIf { nav.previousBackStackEntry?.destination?.hasRoute(InboxRoute::class) == true } },
+                        isShown = entry?.id == back.id,
+                        // In this thread's place, so Back still goes to the list.
+                        onSelect = { nav.navigate(InboxThreadRoute(it.accountId, it.threadId)) { popUpTo<InboxThreadRoute> { inclusive = true } } },
+                        onBack = { nav.popBackStack() },
+                    )
                 }
                 composable<InboxSearchRoute> {
                     SearchScreen(model, state, onOpen = { nav.navigate(InboxThreadRoute(it.accountId, it.threadId)) }, onBack = { nav.popBackStack() })
@@ -249,7 +260,14 @@ fun MainTabs(model: AppModel, state: AppState) {
                 }
                 composable<MailboxThreadRoute> { back ->
                     val route = back.toRoute<MailboxThreadRoute>()
-                    ThreadScreen(model, state, ThreadKey(route.accountId, route.threadId)) { nav.popBackStack() }
+                    PhoneThread(
+                        model, state, ThreadKey(route.accountId, route.threadId),
+                        list = remember(back.id) { nav.previousBackStackEntry?.mailboxList() },
+                        isShown = entry?.id == back.id,
+                        // In this thread's place, so Back still goes to the list.
+                        onSelect = { nav.navigate(MailboxThreadRoute(it.accountId, it.threadId)) { popUpTo<MailboxThreadRoute> { inclusive = true } } },
+                        onBack = { nav.popBackStack() },
+                    )
                 }
                 composable<MailboxesSearchRoute> {
                     SearchScreen(model, state, onOpen = { nav.navigate(MailboxThreadRoute(it.accountId, it.threadId)) }, onBack = { nav.popBackStack() })
@@ -258,7 +276,7 @@ fun MainTabs(model: AppModel, state: AppState) {
         }
 
         AnimatedVisibility(
-            visible = showsBar,
+            visible = showsBar && !hides.isHidden,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(spring(dampingRatio = 1f, stiffness = 400f)) { it * 2 } + fadeIn(tween(250)),
             exit = slideOutVertically(tween(350)) { it * 2 } + fadeOut(tween(250)),
@@ -336,6 +354,13 @@ private val ToastGap = 21.dp
 
 /** A thread, whose action bar takes the tab bar's place. */
 private fun NavDestination.isThread(): Boolean = hasRoute(InboxThreadRoute::class) || hasRoute(MailboxThreadRoute::class)
+
+/** The mailbox's list, when this is its page. */
+private fun NavBackStackEntry.mailboxList(): ListChoice? {
+    if (!destination.hasRoute(MailboxRoute::class)) return null
+    val route = toRoute<MailboxRoute>()
+    return mailboxOf(route.mailbox)?.let { ListChoice.Listing(ListingKey(route.accountId, it)) }
+}
 
 /** Search, in either tab. */
 private fun NavDestination.isSearch(): Boolean = hasRoute(InboxSearchRoute::class) || hasRoute(MailboxesSearchRoute::class)

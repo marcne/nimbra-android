@@ -14,6 +14,7 @@ import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
 import com.riangle.nimbra.app.duo.DuoPosture
 import com.riangle.nimbra.app.duo.Hinge
+import com.riangle.nimbra.design.ShortScreen
 import kotlinx.coroutines.flow.emptyFlow
 
 /**
@@ -32,6 +33,9 @@ data class WindowShape(
 ) {
     /** The signed-in layout the window's width gets. */
     val layout: AppLayout get() = AppLayout.of(width)
+
+    /** A phone nearly as wide as it is high ([ShortScreen]). */
+    val isShort: Boolean get() = layout == AppLayout.Compact && ShortScreen.isShort(height)
 
     /** How a foldable's open screen is held; null under the two columns' width. */
     val posture: DuoPosture? get() = DuoPosture.of(width, height, hinge)

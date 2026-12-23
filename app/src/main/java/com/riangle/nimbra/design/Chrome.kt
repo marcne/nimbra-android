@@ -24,8 +24,8 @@ import androidx.compose.ui.unit.dp
  */
 object FloatingChrome {
     /** The kit's Glass Button, which the account avatar matches. */
-    val itemSize = 44.dp
-    val glyphSize = 20.dp
+    val itemSize get() = if (ShortScreen.on) 38.dp else 44.dp
+    val glyphSize get() = if (ShortScreen.on) 18.dp else 20.dp
     /** From the screen's edges (Figma: the Inbox's account at 20, More ending 20 from the side). */
     val margin = 20.dp
     /** Between two glass buttons side by side (Search and More). */

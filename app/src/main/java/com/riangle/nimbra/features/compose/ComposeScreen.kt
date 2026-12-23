@@ -99,11 +99,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
+import com.riangle.nimbra.design.ShortScreen
 import com.riangle.nimbra.core.Person
 import com.riangle.nimbra.core.SignatureInfo
 import com.riangle.nimbra.design.Brand
 import com.riangle.nimbra.design.GlassIconButton
 import com.riangle.nimbra.design.Icon
+import com.riangle.nimbra.design.NavTitle
 import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
@@ -161,6 +163,9 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
     val subjectFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf<Composer.Field?>(null) }
     var suggestions by remember { mutableStateOf(emptyList<Person>()) }
+    // On a short screen a reply's address rows are one line, until it is tapped.
+    var opened by remember(composer.id) { mutableStateOf(false) }
+    val isFolded = ShortScreen.on && !opened && composer.canFoldFields
     var isPickingFrom by remember { mutableStateOf(false) }
     var isClosing by remember { mutableStateOf(false) }
     var isPickingSignature by remember { mutableStateOf(false) }
@@ -236,10 +241,15 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
                 isPickingSignature = true
             }
         }
+        // A short screen has a keyboard under it: a reply is typed at once, and Esc closes it.
+        val startsWriting = ShortScreen.on && composer.to.isNotEmpty() &&
+            (composer.kind == Composer.Kind.Reply || composer.kind == Composer.Kind.ReplyAll)
         editor.focused = { isPickingFrom = false }
         editor.ready = {
-            editor.load(composer.written, composer.quoted, focus = false)
+            editor.load(composer.written, composer.quoted, focus = startsWriting)
             editor.showSignature(composer.signature?.html, edited = composer.signature?.isEdited == true)
+            // The page's cursor is not enough: the keys go to the view with the focus.
+            if (startsWriting) editor.focus()
         }
         if (composer.to.isEmpty() && composer.kind != Composer.Kind.Draft) requesters.getValue(Composer.Field.To).requestFocus()
         when (ComposeDemo.launch) {
@@ -315,7 +325,9 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
                 spaceHeight = it.size.height.toFloat()
             },
         ) {
-            Header(composer, onClose = ::close) {
+            // Folded, From is under the title: which address it goes out from always shows.
+            val from = (composer.alias?.address ?: state.account(composer.from)?.email).takeIf { isFolded }
+            Header(composer, from = from, onClose = ::close) {
                 focusManager.clearFocus()
                 later { model.send(composer) }
             }
@@ -340,6 +352,9 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
                             .frame { fieldsFrame = it }
                             .verticalScroll(fieldsScroll),
                     ) {
+                        if (isFolded) {
+                            FoldedFields(composer) { opened = true }
+                        } else {
                         FromField(
                             account = state.account(composer.from),
                             alias = composer.alias,
@@ -400,6 +415,7 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
                         ) {
                             focusManager.clearFocus()
                             editor.focus()
+                        }
                         }
                         if (composer.files.isNotEmpty() || composer.kept.isNotEmpty()) {
                             AttachmentStrip(
@@ -571,27 +587,31 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
 
 /** Close, the title, and Send (a spinner while it is being sent). */
 @Composable
-private fun Header(composer: Composer, onClose: () -> Unit, onSend: () -> Unit) {
+private fun Header(composer: Composer, from: String?, onClose: () -> Unit, onSend: () -> Unit) {
     val colors = NimbraTheme.colors
     val sendLabel = stringResource(R.string.send)
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (ShortScreen.on) 4.dp else 20.dp, bottom = if (ShortScreen.on) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         GlassIconButton(NimbraIcon.X, stringResource(R.string.close), onClose)
-        Text(
-            stringResource(composer.kind.title),
-            style = NimbraTextStyle.Headline.style,
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
+        if (from != null) {
+            NavTitle(stringResource(composer.kind.title), Modifier.weight(1f), subtitle = from)
+        } else {
+            Text(
+                stringResource(composer.kind.title),
+                style = NimbraTextStyle.Headline.style,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+        }
         Box(
             Modifier
-                .size(44.dp)
+                .size(if (ShortScreen.on) 38.dp else 44.dp)
                 .clip(CircleShape)
                 .background(Brand.button, CircleShape)
                 .clickable(enabled = !composer.isSending, onClick = onSend)
@@ -608,6 +628,30 @@ private fun Header(composer: Composer, onClose: () -> Unit, onSend: () -> Unit) 
                 Icon(NimbraIcon.Send, Modifier.offset(x = (-1.5).dp, y = 1.5.dp), tint = colors.onAccent)
             }
         }
+    }
+}
+
+/**
+ * Whether the address rows can be one line without hiding anyone: a reply to one person. With
+ * more, or Cc or Bcc, every row shows.
+ */
+internal val Composer.canFoldFields: Boolean
+    get() = (kind == Composer.Kind.Reply || kind == Composer.Kind.ReplyAll) && to.size == 1 && ccAndBccAreEmpty
+
+/** To and Subject on one line, which opens the rows. */
+@Composable
+private fun FoldedFields(composer: Composer, open: () -> Unit) {
+    val colors = NimbraTheme.colors
+    ComposeField(stringResource(R.string.compose_to), tap = open) {
+        Text(
+            listOf(composer.to.first(), composer.subject).filter { it.isNotBlank() }.joinToString(" · "),
+            style = NimbraTextStyle.Subhead.style,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(NimbraIcon.Down, Modifier.padding(start = 8.dp), size = 14.dp, tint = colors.textTertiary)
     }
 }
 

@@ -43,6 +43,7 @@ import com.riangle.nimbra.design.LocalAccountStripes
 import com.riangle.nimbra.design.engineColor
 import com.riangle.nimbra.design.LocalSenderPictures
 import com.riangle.nimbra.design.LocalSubjectOwnLine
+import com.riangle.nimbra.design.ShortScreen
 import com.riangle.nimbra.features.addaccount.AddAccountSheet
 import com.riangle.nimbra.features.compose.ComposeScreen
 import com.riangle.nimbra.features.settings.SettingsSheet
@@ -80,6 +81,7 @@ import kotlinx.coroutines.launch
 fun NimbraApp(model: AppModel) {
     val state by model.state.collectAsStateWithLifecycle()
     val window = rememberWindowShape()
+    if (ShortScreen.on != window.isShort) ShortScreen.on = window.isShort
     // Settings › Appearance › Account colors: each account's colour for its rows in lists of
     // several accounts; none while it is off.
     val stripes = remember(state.accountColors, state.accounts) {
@@ -95,7 +97,8 @@ fun NimbraApp(model: AppModel) {
     CompositionLocalProvider(
         LocalSenderPictures provides model.pictures,
         LocalAccountPhotos provides state.accountPictures.photos,
-        LocalSubjectOwnLine provides (state.preferences?.subjectOwnLine ?: true),
+        // On a short screen the subject always shares its line with the message.
+        LocalSubjectOwnLine provides (!window.isShort && (state.preferences?.subjectOwnLine ?: true)),
         LocalAccountStripes provides stripes,
     ) {
         Box(Modifier.fillMaxSize().background(NimbraTheme.colors.bgList)) {

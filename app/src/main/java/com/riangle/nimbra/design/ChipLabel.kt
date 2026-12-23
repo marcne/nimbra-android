@@ -33,7 +33,7 @@ fun ChipLabel(title: String, isSelected: Boolean, modifier: Modifier = Modifier,
             .background(fill, CircleShape)
             .border(1.dp, edge, CircleShape)
             .then(modifier)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = if (ShortScreen.on) 5.dp else 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
