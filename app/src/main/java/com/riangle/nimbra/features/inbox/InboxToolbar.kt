@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -113,7 +113,7 @@ fun ChromeRow(
 ) {
     if (titleLeads) {
         Row(
-            modifier.fillMaxWidth().height(FloatingChrome.itemSize).padding(horizontal = FloatingChrome.margin),
+            modifier.fillMaxWidth().heightIn(min = FloatingChrome.itemSize).padding(horizontal = FloatingChrome.margin),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FloatingChrome.itemGap),
         ) {
@@ -124,7 +124,7 @@ fun ChromeRow(
         return
     }
     Box(
-        modifier.fillMaxWidth().height(FloatingChrome.itemSize).padding(horizontal = FloatingChrome.margin),
+        modifier.fillMaxWidth().heightIn(min = FloatingChrome.itemSize).padding(horizontal = FloatingChrome.margin),
         contentAlignment = Alignment.Center,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FloatingChrome.itemGap)) {

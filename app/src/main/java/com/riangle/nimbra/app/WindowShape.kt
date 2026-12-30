@@ -35,7 +35,7 @@ data class WindowShape(
     val layout: AppLayout get() = AppLayout.of(width)
 
     /** A phone nearly as wide as it is high ([ShortScreen]). */
-    val isShort: Boolean get() = layout == AppLayout.Compact && ShortScreen.isShort(height)
+    val isShort: Boolean get() = layout == AppLayout.Compact && ShortScreen.isShort(width, height)
 
     /** How a foldable's open screen is held; null under the two columns' width. */
     val posture: DuoPosture? get() = DuoPosture.of(width, height, hinge)

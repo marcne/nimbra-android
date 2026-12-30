@@ -17,10 +17,16 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 object ShortScreen {
     var on by mutableStateOf(false)
 
-    /** Whether a phone-width window this high, in dp, is short. The usual phone's is 640 or more. */
-    fun isShort(height: Float): Boolean = height > 0f && height < HEIGHT
+    /**
+     * Whether a phone-width window of this size, in dp, is short: a low one, or one nearly square.
+     * The shape holds at any display size the phone is set to (the Titan's is 574 by 640 as it
+     * comes); a usual phone is at least 1.7 times as high as wide.
+     */
+    fun isShort(width: Float, height: Float): Boolean =
+        height > 0f && (height < HEIGHT || height < width * NEARLY_SQUARE)
 
     private const val HEIGHT = 560f
+    private const val NEARLY_SQUARE = 1.3f
 }
 
 /**

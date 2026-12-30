@@ -20,6 +20,8 @@ class ShortScreenTest {
 
     @Test
     fun onlyANearlySquarePhoneIsShort() {
+        // The Titan 2 Elite as it comes, and with its display size set larger.
+        assertTrue(WindowShape(574f, 640f).isShort)
         assertTrue(WindowShape(432f, 480f).isShort)
         assertFalse(WindowShape(360f, 640f).isShort)
         assertFalse(WindowShape(412f, 915f).isShort)
