@@ -1,11 +1,13 @@
 package com.riangle.nimbra.features.mailboxes
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,36 +16,36 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.animation.animateContentSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
@@ -61,32 +63,37 @@ import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
 import com.riangle.nimbra.design.PullToCheckBox
 import com.riangle.nimbra.design.SectionHeader
-import com.riangle.nimbra.design.glass
 import com.riangle.nimbra.design.TabBarMeasures
-import com.riangle.nimbra.features.spaces.EmptySpaceView
-import com.riangle.nimbra.features.spaces.SpaceSwitcherGap
-import com.riangle.nimbra.features.spaces.SpaceSwitcherHeight
-import com.riangle.nimbra.model.shownSpace
+import com.riangle.nimbra.design.glass
 import com.riangle.nimbra.features.inbox.AccountActions
 import com.riangle.nimbra.features.inbox.AccountGlyph
 import com.riangle.nimbra.features.inbox.ChromeRow
-import com.riangle.nimbra.model.Appearance
+import com.riangle.nimbra.features.labels.rememberLabelFolds
+import com.riangle.nimbra.features.spaces.EmptySpaceView
+import com.riangle.nimbra.features.spaces.SpaceSwitcherGap
+import com.riangle.nimbra.features.spaces.SpaceSwitcherHeight
 import com.riangle.nimbra.model.AppState
+import com.riangle.nimbra.model.Appearance
+import com.riangle.nimbra.model.LabelEdit
+import com.riangle.nimbra.model.LabelFolds
+import com.riangle.nimbra.model.LabelTree
 import com.riangle.nimbra.model.ListingKey
+import com.riangle.nimbra.model.MailLabel
+import com.riangle.nimbra.model.SharedMailbox
 import com.riangle.nimbra.model.allInboxesUnread
 import com.riangle.nimbra.model.count
 import com.riangle.nimbra.model.displayName
 import com.riangle.nimbra.model.everyAccountMailboxes
 import com.riangle.nimbra.model.everyCount
+import com.riangle.nimbra.model.hasLabels
+import com.riangle.nimbra.model.id
 import com.riangle.nimbra.model.labelNames
 import com.riangle.nimbra.model.labels
-import com.riangle.nimbra.model.hasLabels
-import com.riangle.nimbra.model.LabelEdit
-import com.riangle.nimbra.model.LabelFolds
-import com.riangle.nimbra.model.LabelTree
-import com.riangle.nimbra.model.MailLabel
-import com.riangle.nimbra.features.labels.rememberLabelFolds
 import com.riangle.nimbra.model.mailboxes
+import com.riangle.nimbra.model.scheduled
+import com.riangle.nimbra.model.scheduledPlace
+import com.riangle.nimbra.model.sharedMailboxes
+import com.riangle.nimbra.model.shownSpace
 
 /** What Mailboxes asks of the model. */
 class MailboxesActions(
@@ -99,13 +106,17 @@ class MailboxesActions(
     /** An account selected: its mailboxes listed here, and its inbox in the Inbox. */
     val selectAccount: (String) -> Unit,
     val open: (ListingKey) -> Unit,
+    /** Scheduled: an account's, or every one's of the Space (null). */
+    val openScheduled: (accountId: String?) -> Unit,
+    /** Templates, the same for every account and Space. */
+    val openTemplates: () -> Unit,
     val moveAccount: (from: Int, to: Int) -> Unit,
     val setAppearance: (Appearance) -> Unit,
     val addAccount: (() -> Unit)? = null,
     val settings: (() -> Unit)? = null,
     /** Asks for a label's name and place, or to confirm deleting it, while the edit is set (`LabelEditing`). */
     val editLabels: (@Composable (edit: LabelEdit?, done: () -> Unit) -> Unit)? = null,
-    /** The Space switcher at the bottom, above the tab bar (`SpaceSwitcherHost`); none where Spaces are not offered. */
+    /** The Space switcher at the bottom, above the tab bar (`SpaceSwitcherHost`); none on the phone, whose bar has the Spaces. */
     val spaceSwitcher: (@Composable (Modifier) -> Unit)? = null,
     /** A sideways swipe: the next Space (1) or the previous (-1). */
     val switchSpaceBy: ((Int) -> Unit)? = null,
@@ -114,7 +125,7 @@ class MailboxesActions(
 )
 
 /**
- * 06 · Mailboxes: All inboxes and the accounts, then the selected account's Split Inbox,
+ * 06 · Mailboxes: All inboxes and the accounts, Templates, then the selected account's Split Inbox,
  * mailboxes and labels, in the engine's order as the Mac's sidebar lists them; with All
  * inboxes selected, every account's mailboxes. Each opens its list. Edit puts the accounts
  * in order (06 · Mailboxes · Edit accounts).
@@ -181,8 +192,10 @@ fun MailboxesScreen(
                                 item(key = "empty-space-${emptySpace.id}") {
                                     EmptySpaceView(state, emptySpace, actions.addAccount, onMoveHere = { actions.moveHere?.invoke(it) })
                                 }
+                                item(key = "templates") { TemplatesCard(state, actions) }
                             } else {
                                 item(key = "accounts") { AccountsSection(state, actions, onEdit = { isEditing = true }) }
+                                item(key = "templates") { TemplatesCard(state, actions) }
                                 if (state.showsEveryAccount) {
                                     item(key = "every") { EveryAccountSection(state, actions) }
                                 } else {
@@ -215,11 +228,11 @@ fun MailboxesScreen(
 }
 
 /**
- * A sideways swipe over Mailboxes changes Space ([switchBy]: 1 the next, -1 the previous), as
+ * A sideways swipe over Mailboxes, or the tablet's sidebar, changes Space ([switchBy]: 1 the next, -1 the previous), as
  * the Mac's two-finger swipe does. Vertical scrolling is left to the list. Not there at all
  * without Spaces (null).
  */
-private fun Modifier.spaceSwipes(switchBy: ((Int) -> Unit)?): Modifier {
+internal fun Modifier.spaceSwipes(switchBy: ((Int) -> Unit)?): Modifier {
     if (switchBy == null) return this
     return pointerInput(switchBy) {
         val far = 80.dp.toPx()
@@ -286,6 +299,20 @@ private fun AccountsSection(state: AppState, actions: MailboxesActions, onEdit: 
     }
 }
 
+/** Templates, in a card of its own: every account uses them. */
+@Composable
+private fun TemplatesCard(state: AppState, actions: MailboxesActions) {
+    GroupCard(Modifier.padding(top = 4.dp)) {
+        MailboxRow(
+            icon = NimbraIcon.FileText,
+            title = stringResource(R.string.template_title),
+            onClick = actions.openTemplates,
+            count = state.templates.saved?.size ?: 0,
+            divider = false,
+        )
+    }
+}
+
 /**
  * With All inboxes selected: every account's Starred, Important, Snoozed, Reminders, Drafts,
  * Sent, Spam and Trash, each one list of them all.
@@ -298,7 +325,8 @@ private fun EveryAccountSection(state: AppState, actions: MailboxesActions) {
         val header = if (space != null) stringResource(R.string.mailbox_of, space.name.uppercase()) else stringResource(R.string.mailbox_every_account)
         SectionHeader(header, Modifier.padding(start = 4.dp, top = 10.dp))
         GroupCard {
-            state.everyAccountMailboxes.forEachIndexed { index, mailbox ->
+            val mailboxes = state.everyAccountMailboxes
+            WithScheduled(state, null, mailboxes, actions) { index, mailbox ->
                 MailboxRow(
                     icon = mailbox.icon,
                     title = mailbox.title(),
@@ -311,15 +339,15 @@ private fun EveryAccountSection(state: AppState, actions: MailboxesActions) {
     }
 }
 
-/** The selected account's Split Inbox, mailboxes, and labels (folders on IMAP and Microsoft). */
+/** The selected account's inbox categories, mailboxes, and labels (folders on IMAP and Microsoft). */
 @Composable
 private fun AccountSections(state: AppState, account: Account, actions: MailboxesActions, folds: MutableState<String>, edit: (LabelEdit) -> Unit) {
     val name = account.displayName.uppercase()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val split = state.mailboxes(account.id, MailboxSection.SPLIT)
         if (split.isNotEmpty()) {
-            SectionHeader(stringResource(R.string.split_inbox_of, name), Modifier.padding(start = 4.dp, top = 10.dp))
-            MailboxCard(state, account, split.map { it.mailbox }, actions)
+            SectionHeader(stringResource(R.string.inbox_categories_of, name), Modifier.padding(start = 4.dp, top = 10.dp))
+            MailboxCard(state, account, split.map { it.mailbox }, actions, hasScheduled = false)
         }
         SectionHeader(stringResource(R.string.mailbox_of, name), Modifier.padding(start = 4.dp, top = 10.dp))
         MailboxCard(state, account, state.mailboxes(account.id, MailboxSection.MAILBOXES).map { it.mailbox }, actions)
@@ -333,6 +361,55 @@ private fun AccountSections(state: AppState, account: Account, actions: Mailboxe
                 GroupFootnote(stringResource(if (hasLabels) R.string.labels_fold_footnote else R.string.folders_fold_footnote))
             names.isNotEmpty() ->
                 GroupFootnote(stringResource(if (hasLabels) R.string.labels_hold_footnote else R.string.folders_hold_footnote))
+        }
+        val shared = state.sharedMailboxes(account.id)
+        if (shared.isNotEmpty()) {
+            SectionHeader(stringResource(R.string.shared_section), Modifier.padding(start = 4.dp, top = 10.dp))
+            for (mailbox in shared) key(mailbox.group) { SharedMailboxCard(state, account, mailbox, actions, folds) }
+        }
+    }
+}
+
+/** A shared mailbox: its name, its Inbox, Drafts, Sent… and its other folders as a tree with their folds. */
+@Composable
+private fun SharedMailboxCard(state: AppState, account: Account, mailbox: SharedMailbox, actions: MailboxesActions, folds: MutableState<String>) {
+    // Its folders fold apart from the account's own of the same name.
+    val folding = account.id + "/" + mailbox.group
+    val names = mailbox.folders.map { it.label.name }.toSet()
+    val shown = mailbox.folders.filter { !LabelFolds.isHidden(it, folding, names, folds.value) }
+    fun open(id: String) = actions.open(ListingKey(account.id, Mailbox.Label(id)))
+    Text(
+        mailbox.name,
+        style = NimbraTextStyle.SubheadMedium.style,
+        color = NimbraTheme.colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
+    )
+    GroupCard(Modifier.animateContentSize()) {
+        mailbox.roles.forEachIndexed { index, folder ->
+            key(folder.id) {
+                MailboxRow(
+                    icon = folder.icon,
+                    title = folder.label.name,
+                    onClick = { open(folder.id) },
+                    count = state.count(folder, account.id),
+                    divider = index > 0,
+                )
+            }
+        }
+        shown.forEachIndexed { index, node ->
+            key(node.id) {
+                LabelTreeRow(
+                    node = node,
+                    onClick = { open(node.id) },
+                    onLongClick = null,
+                    fold = { folds.value = LabelFolds.toggled(node.label.name, folding, folds.value) },
+                    count = state.count(Mailbox.Label(node.id), account.id),
+                    isFolded = LabelFolds.isFolded(node.label.name, folding, folds.value),
+                    divider = index > 0 || mailbox.roles.isNotEmpty(),
+                )
+            }
         }
     }
 }
@@ -408,10 +485,10 @@ internal fun LabelMenu(label: MailLabel, account: Account, pick: (LabelEdit) -> 
 }
 
 @Composable
-private fun MailboxCard(state: AppState, account: Account, mailboxes: List<Mailbox>, actions: MailboxesActions) {
+private fun MailboxCard(state: AppState, account: Account, mailboxes: List<Mailbox>, actions: MailboxesActions, hasScheduled: Boolean = true) {
     val names = state.labelNames(account.id)
     GroupCard {
-        mailboxes.forEachIndexed { index, mailbox ->
+        val row = @Composable { index: Int, mailbox: Mailbox ->
             MailboxRow(
                 icon = mailbox.icon,
                 title = mailbox.title((mailbox as? Mailbox.Label)?.let { names[it.id] }),
@@ -420,6 +497,25 @@ private fun MailboxCard(state: AppState, account: Account, mailboxes: List<Mailb
                 divider = index > 0,
             )
         }
+        if (hasScheduled) WithScheduled(state, account.id, mailboxes, actions, row) else mailboxes.forEachIndexed { index, mailbox -> row(index, mailbox) }
+    }
+}
+
+/** The mailboxes' rows with Scheduled in its place, while something waits ([scheduledPlace]). */
+@Composable
+private fun WithScheduled(state: AppState, accountId: String?, mailboxes: List<Mailbox>, actions: MailboxesActions, row: @Composable (Int, Mailbox) -> Unit) {
+    val place = state.scheduledPlace(accountId, mailboxes)
+    for (index in 0..mailboxes.size) {
+        if (index == place) {
+            MailboxRow(
+                icon = NimbraIcon.ClockArrowUp,
+                title = stringResource(R.string.mailbox_scheduled),
+                onClick = { actions.openScheduled(accountId) },
+                count = state.scheduled(accountId).size,
+                divider = index > 0,
+            )
+        }
+        mailboxes.getOrNull(index)?.let { row(index, it) }
     }
 }
 

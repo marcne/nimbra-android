@@ -29,12 +29,16 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
     var start: DraftStart? = null
     var draft: DraftMessage? = null
     val savedDrafts = mutableListOf<OutgoingMessage>()
+    /** Runs once, while the next draft save is out. */
+    var whileSaving: (() -> Unit)? = null
     /** The thread every save answers with, instead of `t<n>` ("" when not known). */
     var savedThread: String? = null
     var contacts = listOf<Person>()
     /** What `deliver` answers, one by one; `Sent` once they run out. */
     val outcomes = mutableListOf<SendOutcome>()
     val sends = mutableListOf<SampleSend>()
+    /** What was handed to `queueSend` and `scheduleSend`, with the account it was to go from. */
+    val queued = mutableListOf<Pair<String, OutgoingMessage>>()
     var unsent = UnsentReport(emptyList(), emptyList())
     var catchUp = CatchUpResult(0u, 0u, emptyList(), true)
     val waiting = mutableMapOf<String, Int>()
@@ -45,7 +49,22 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
     var sentCopy: SentCopy? = null
     /** What `fileSentCopies` answers for an account, once; none kept after. */
     val keptCopies = mutableMapOf<String, SentCopy>()
+    /** Runs once, while the next `sendDueWithReport` is out, before anything is sent. */
+    var whileSendingDue: (() -> Unit)? = null
+    /** Runs once, while the next `draft` is being read. */
+    var whileReadingDraft: (() -> Unit)? = null
+    /** `sendDueWithReport` sends what is listed and due, as the engine does once it can; the drafts that went. */
+    var sendsDue = false
+    val sentDue = mutableListOf<String>()
+    /** Every save gives a draft another id, as on IMAP and JMAP. */
+    var movesDrafts = false
+    /** Runs once, while a message is being scheduled. */
+    var whileScheduling: (() -> Unit)? = null
+    /** A plain save makes another draft too, and the schedule moves to it, as core will do. */
+    var movesSchedule = false
     private val failing = mutableMapOf<String, NimbraException>()
+    /** Every draft save throws this while it is set. */
+    var savesFail: NimbraException? = null
 
     /** The next call to [method] throws [error]. */
     fun fail(method: String, error: NimbraException) {
@@ -68,8 +87,14 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
 
     override fun saveDraft(accountId: String, draftId: String?, message: OutgoingMessage): SavedDraft {
         record("saveDraft $accountId ${draftId ?: "new"}", "saveDraft")
+        savesFail?.let { throw it }
+        // As the engine: an account turned off is never opened.
+        if (accounts().any { it.id == accountId && it.off }) throw NimbraException.Invalid("Turned off.")
+        whileSaving?.let { whileSaving = null; it() }
         savedDrafts += message
-        val id = draftId ?: "d${savedDrafts.size}"
+        val id = if (movesSchedule && draftId != null) "d-saved${savedDrafts.size}" else draftId ?: "d${savedDrafts.size}"
+        // As a later core: the schedule follows the draft to its new id.
+        if (movesSchedule) scheduled.replaceAll { if (it.draftId == draftId) it.copy(draftId = id) else it }
         return SavedDraft(id, "m${savedDrafts.size}", savedThread ?: "t${savedDrafts.size}")
     }
 
@@ -82,6 +107,7 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
 
     override fun draft(accountId: String, draftId: String): DraftMessage {
         record("draftByID $draftId", "draft")
+        whileReadingDraft?.let { whileReadingDraft = null; it() }
         return draft ?: throw NimbraException.NotFound()
     }
 
@@ -99,6 +125,7 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
         val send = SampleSend(accountId, message, at) { if (outcomes.isEmpty()) SendOutcome.Sent else outcomes.removeAt(0) }
         send.copy = sentCopy
         sends += send
+        queued += accountId to message
         return send
     }
 
@@ -126,7 +153,16 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
 
     override fun scheduleSend(accountId: String, message: OutgoingMessage, draftId: String?, atMs: Long): ScheduledSend {
         record("schedule $atMs", "scheduleSend")
-        return ScheduledSend(draftId ?: "d-later", atMs, message.subject).also { scheduled += it }
+        savesFail?.let { throw it }
+        if (message.to.isEmpty() && message.cc.isEmpty() && message.bcc.isEmpty()) throw NimbraException.Invalid("Add someone to send it to.")
+        whileScheduling?.let { whileScheduling = null; it() }
+        queued += accountId to message
+        val id = if (movesDrafts || draftId == null) "d-later${queued.size}" else draftId
+        return ScheduledSend(id, atMs, message.subject).also { made ->
+            // As the engine: once for each draft.
+            scheduled.removeAll { it.draftId == id }
+            scheduled += made
+        }
     }
 
     override fun scheduledSends(accountId: String): List<ScheduledSend> = scheduled.toList()
@@ -138,6 +174,12 @@ class ComposeEngine(val base: FakeEngine, private val now: () -> Long) : MailEng
 
     override fun sendDueWithReport(accountId: String): List<ScheduledReport> {
         record("sendDue $accountId", "sendDue")
+        val listed = scheduled.filter { it.atMs <= now() }
+        whileSendingDue?.let { whileSendingDue = null; it() }
+        if (sendsDue) {
+            sentDue += listed.map { it.draftId }
+            scheduled -= listed.toSet()
+        }
         return dueReports.toList().also { dueReports.clear() }
     }
 

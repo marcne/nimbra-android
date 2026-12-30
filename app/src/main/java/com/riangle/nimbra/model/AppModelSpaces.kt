@@ -1,7 +1,6 @@
 package com.riangle.nimbra.model
 
 import com.riangle.nimbra.core.Account
-import com.riangle.nimbra.core.SplitCategory
 import com.riangle.nimbra.core.Space
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,8 +47,8 @@ fun AppState.space(id: String): Space? = spaces.firstOrNull { it.id == id }
 /** The Space shown; null without Spaces. */
 val AppState.shownSpace: Space? get() = space(activeSpace)
 
-/** The accounts in a Space, in their order. */
-fun AppState.accountsIn(spaceId: String): List<Account> = accounts.filter { it.space == spaceId }
+/** The accounts in a Space, in their order, those turned off too (Settings, and what moves between Spaces). */
+fun AppState.accountsIn(spaceId: String): List<Account> = allAccounts.filter { it.space == spaceId }
 
 /** The Space [accountId] is in; null without Spaces. */
 fun AppState.spaceOf(accountId: String): Space? = account(accountId)?.space?.let { space(it) }
@@ -64,7 +63,7 @@ fun AppState.isSpaceMuted(accountId: String): Boolean = spaceOf(accountId)?.mute
 fun AppState.notifiesNewMail(accountId: String): Boolean = notifies(accountId) && !isSpaceMuted(accountId)
 
 /** Unread threads in a Space's inboxes, as each account's Inbox counts them. */
-fun AppState.spaceUnread(spaceId: String): Int = accountsIn(spaceId).sumOf { inboxUnread(it.id) }
+fun AppState.spaceUnread(spaceId: String): Int = accounts.filter { it.space == spaceId }.sumOf { inboxUnread(it.id) }
 
 /** The dot on another Space's item in the switcher: violet, or grey while it is muted. */
 data class SpaceDot(val unread: Int, val muted: Boolean)
@@ -96,14 +95,14 @@ fun AppState.fromAccounts(current: String?): List<Account> {
  * here): every other Space's. Before there are Spaces, every account.
  */
 fun AppState.accountsOutside(spaceId: String?): List<Account> =
-    if (spaces.isEmpty()) accounts else spaces.filter { it.id != spaceId }.flatMap { accountsIn(it.id) }
+    if (spaces.isEmpty()) allAccounts else spaces.filter { it.id != spaceId }.flatMap { accountsIn(it.id) }
 
 /**
  * The accounts the New or Edit sheet offers to move into [spaceId], in the accounts' order:
  * every account for a new Space (null), else those in other Spaces (iOS: `others`).
  */
 fun AppState.accountsToMove(spaceId: String?): List<Account> =
-    if (spaceId == null) accounts else accounts.filter { it.space != spaceId }
+    if (spaceId == null) allAccounts else allAccounts.filter { it.space != spaceId }
 
 // Switching
 
@@ -166,7 +165,7 @@ internal fun AppModel.landInSpace(on: String? = null) {
     val members = state.spaceAccounts
     val ids = members.map { it.id }
     val place = state.activeSpace.takeIf { it.isNotEmpty() }?.let { device.settings.spacePlace(it) }
-    val landing: Triple<String?, Boolean, SplitCategory?> = when {
+    val landing: Triple<String?, Boolean, InboxSplit?> = when {
         on != null && on in ids -> Triple(on, false, null)
         place != null && place.accountId in ids && (!place.allInboxes || ids.size > 1) ->
             Triple(place.accountId, place.allInboxes, place.split)
@@ -178,7 +177,7 @@ internal fun AppModel.landInSpace(on: String? = null) {
         it.copy(
             accountId = account,
             showsEveryAccount = every,
-            split = split?.takeIf { _ -> it.hasSplitInbox(account) },
+            split = split?.takeIf { kept -> account != null && kept in it.splits(account) },
             selection = null,
             spaceLandings = it.spaceLandings + 1,
         )
@@ -301,6 +300,21 @@ fun AppModel.muteSpace(spaceId: String, muted: Boolean) {
         engine(null, report = true) { it.muteSpace(spaceId, muted) }
         reloadAccounts()
         spaceMutesChanged()
+        // Its accounts' push stops, or comes back.
+        syncPush()
+    }
+}
+
+/**
+ * Leaves a Space's unread mail off the badge, or not: its new mail still notifies. Shown at
+ * once. Disk.
+ */
+fun AppModel.hideSpaceFromBadge(spaceId: String, hidden: Boolean) {
+    _state.update { state -> state.copy(spaces = state.spaces.map { if (it.id == spaceId) it.copy(hiddenFromBadge = hidden) else it }) }
+    work.launch {
+        engine(null, report = true) { it.hideSpaceFromBadge(spaceId, hidden) }
+        reloadAccounts()
+        updateBadge()
     }
 }
 

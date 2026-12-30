@@ -11,37 +11,44 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
 import com.riangle.nimbra.core.Account
 import com.riangle.nimbra.core.AccountKind
+import com.riangle.nimbra.core.AccountSecurity
+import com.riangle.nimbra.core.CategoryStyle
+import com.riangle.nimbra.core.InboxCategories
+import com.riangle.nimbra.core.SecurityScheme
+import com.riangle.nimbra.core.SignatureInfo
+import com.riangle.nimbra.design.AccountAvatar
 import com.riangle.nimbra.design.AccountPictureButton
 import com.riangle.nimbra.design.ColorSwatches
 import com.riangle.nimbra.design.FactRow
@@ -51,29 +58,40 @@ import com.riangle.nimbra.design.GroupFootnote
 import com.riangle.nimbra.design.ListRow
 import com.riangle.nimbra.design.ListRowChevron
 import com.riangle.nimbra.design.ListRowValue
-import com.riangle.nimbra.core.SignatureInfo
-import com.riangle.nimbra.model.loadSignatures
+import com.riangle.nimbra.design.MenuRow
 import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
 import com.riangle.nimbra.design.SheetLeading
+import com.riangle.nimbra.design.ToggleRow
 import com.riangle.nimbra.engine.OAuthProvider
 import com.riangle.nimbra.model.AppModel
 import com.riangle.nimbra.model.AppState
 import com.riangle.nimbra.model.askAccountPhotoAgain
+import com.riangle.nimbra.model.canTurnOff
 import com.riangle.nimbra.model.chooseAccountPicture
 import com.riangle.nimbra.model.clearAccountMailConfirmed
 import com.riangle.nimbra.model.displayName
 import com.riangle.nimbra.model.domain
 import com.riangle.nimbra.model.keepAccountNickname
+import com.riangle.nimbra.model.loadCategories
+import com.riangle.nimbra.model.loadKeys
+import com.riangle.nimbra.model.loadSignatures
+import com.riangle.nimbra.model.notifyImportantOnly
+import com.riangle.nimbra.model.ownerName
 import com.riangle.nimbra.model.palette
 import com.riangle.nimbra.model.pickAccountColor
-import com.riangle.nimbra.model.showStorage
-import com.riangle.nimbra.model.ownerName
+import com.riangle.nimbra.model.pickAvatarColor
+import com.riangle.nimbra.model.pickCategoryStyle
 import com.riangle.nimbra.model.pictureUnopened
 import com.riangle.nimbra.model.removeAccountInSettings
 import com.riangle.nimbra.model.removeAccountPicture
+import com.riangle.nimbra.model.setNotifies
+import com.riangle.nimbra.model.showStorage
 import com.riangle.nimbra.model.signIn
+import com.riangle.nimbra.model.sortOnGmail
+import com.riangle.nimbra.model.turnOffAccount
+import com.riangle.nimbra.model.turnOnAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,9 +114,11 @@ private fun readAtMost(input: java.io.InputStream): ByteArray? {
 /**
  * 08 · Settings · Account (iOS: AccountSettingsView): who it is and its picture (one to choose,
  * kept on this phone), its name and colour (as the Mac's account page), its signatures, the
- * addresses it sends from, signing in again when its sign-in is gone or its Microsoft photo
- * needs it, what it keeps on this phone and clearing it, and removing it from this phone,
- * confirmed first.
+ * addresses it sends from, its Mail group (Always Bcc, its notifications, the folders it uses and
+ * a Microsoft account's shared mailboxes), signing in again when its sign-in is gone or its
+ * Microsoft photo needs it, what it keeps on this phone and clearing it, turning it off and on,
+ * and removing it from this phone, confirmed first. While it is off, only what works without
+ * opening it shows.
  */
 @Composable
 fun AccountSettingsScreen(model: AppModel, state: AppState, accountId: String, open: (SettingsPage) -> Unit, onBack: () -> Unit) {
@@ -138,15 +158,21 @@ fun AccountSettingsScreen(model: AppModel, state: AppState, accountId: String, o
         // Its Space, with Spaces only.
         AccountSpaceGroup(model, state, account)
         LookGroup(model, account)
-        SignaturesGroup(state.signatures[accountId].orEmpty(), accountId, open)
-        // The addresses it sends from (08 · Settings · Account · Send as).
-        GroupCard {
-            ListRow(stringResource(R.string.addresses), icon = NimbraIcon.Mail, divider = false, onClick = { open(SettingsPage.Addresses(accountId)) }) {
-                ListRowValue("%,d".format(account.aliases.size + 1))
-                ListRowChevron()
+        if (!account.off) {
+            SignaturesGroup(state.signatures[accountId].orEmpty(), accountId, open)
+            // The addresses it sends from (08 · Settings · Account · Send as).
+            GroupCard {
+                ListRow(stringResource(R.string.addresses), icon = NimbraIcon.Mail, divider = false, onClick = { open(SettingsPage.Addresses(accountId)) }) {
+                    ListRowValue("%,d".format(account.aliases.size + 1))
+                    ListRowChevron()
+                }
             }
+            CategoriesGroup(model, account, state.categories[accountId])
+            MailGroup(model, account, state.accountKeys[accountId]?.security, open)
         }
         when {
+            // Off: turned on first.
+            account.off -> Unit
             accountId in state.signedOut -> {
                 val provider = account.provider
                 if (provider != null) {
@@ -163,6 +189,25 @@ fun AccountSettingsScreen(model: AppModel, state: AppState, accountId: String, o
         }
         StorageGroup(state, account) { confirmsClear = true }
         Spacer(Modifier.height(8.dp))
+        GroupCard {
+            ListRow(
+                stringResource(if (account.off) R.string.turn_on_account else R.string.turn_off_account),
+                icon = NimbraIcon.Power,
+                divider = false,
+                // One account always stays on.
+                enabled = accountId !in state.switchingAccounts && (account.off || state.canTurnOff(accountId)),
+                onClick = { if (account.off) model.turnOnAccount(accountId) else model.turnOffAccount(accountId) },
+            )
+        }
+        GroupFootnote(
+            stringResource(
+                when {
+                    account.off -> R.string.account_off_footnote
+                    state.canTurnOff(accountId) -> R.string.turn_off_account_footnote
+                    else -> R.string.account_last_on
+                },
+            ),
+        )
         GroupCard {
             ListRow(
                 stringResource(R.string.remove_account),
@@ -262,6 +307,15 @@ private fun LookGroup(model: AppModel, account: Account) {
         ColorSwatches(model.palette(), account.color, { model.pickAccountColor(account.id, it) }, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
     }
     GroupFootnote(stringResource(R.string.account_color_footnote))
+    SettingsHeader(stringResource(R.string.avatar_color))
+    LaunchedEffect(account.email) { model.avatarColors.show(account.email) }
+    GroupCard {
+        ColorSwatches(
+            model.palette(), model.avatarColors.of(account.email), { model.pickAvatarColor(account.email, it) },
+            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+    }
+    GroupFootnote(stringResource(R.string.avatar_color_footnote))
 }
 
 /** Storage, as the Mac's account page: what the account takes on this phone, and clearing it. */
@@ -291,14 +345,18 @@ private fun storageSize(state: AppState, accountId: String): String {
     return android.text.format.Formatter.formatShortFileSize(LocalContext.current, minOf(bytes, Long.MAX_VALUE.toULong()).toLong())
 }
 
-/** The picture with its badge, the owner's name, "address · provider", and Choose a picture in the accent. */
+/** The picture with its badge, the owner's name, "address · provider", and Choose a picture in the accent (not for an account turned off, whose pictures the engine keeps closed). */
 @Composable
 private fun Profile(account: Account, state: AppState, onChoose: () -> Unit, onRemove: () -> Unit) {
     val colors = NimbraTheme.colors
     val changing = state.accountPictures.isChanging
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(Modifier.padding(bottom = 6.dp)) {
-            AccountPictureButton(account, account.id in state.accountPictures.chosen, enabled = !changing, onChoose = onChoose, onRemove = onRemove)
+            if (account.off) {
+                AccountAvatar(account, Modifier.clearAndSetSemantics {}, size = 64.dp)
+            } else {
+                AccountPictureButton(account, account.id in state.accountPictures.chosen, enabled = !changing, onChoose = onChoose, onRemove = onRemove)
+            }
         }
         Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(account.ownerName, style = NimbraTextStyle.Headline.style, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -310,13 +368,105 @@ private fun Profile(account: Account, state: AppState, onChoose: () -> Unit, onR
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            stringResource(R.string.choose_a_picture),
-            style = NimbraTextStyle.Subhead.style,
-            color = colors.accent,
-            modifier = Modifier.alpha(if (changing) 0.5f else 1f).clickable(enabled = !changing, role = Role.Button, onClick = onChoose),
-        )
+        if (!account.off) {
+            Text(
+                stringResource(R.string.choose_a_picture),
+                style = NimbraTextStyle.Subhead.style,
+                color = colors.accent,
+                modifier = Modifier.alpha(if (changing) 0.5f else 1f).clickable(enabled = !changing, role = Role.Button, onClick = onChoose),
+            )
+        }
     }
+}
+
+/**
+ * Mail (19 · Security · Account · Scrolled): Always Bcc, its notifications, the folders it uses
+ * and, for Microsoft, the mailboxes shared with it.
+ */
+@Composable
+private fun MailGroup(model: AppModel, account: Account, security: AccountSecurity?, open: (SettingsPage) -> Unit) {
+    LaunchedEffect(account.id) { model.loadKeys(account.id) }
+    SettingsHeader(stringResource(R.string.settings_mail_header))
+    GroupCard {
+        AlwaysBccRow(account, open)
+        ToggleRow(stringResource(R.string.spaces_menu_mute), account.muted, { muted -> model.setNotifies(!muted, account.id) }, icon = NimbraIcon.BellOff)
+        ListRow(stringResource(R.string.security), icon = NimbraIcon.Shield, onClick = { open(SettingsPage.Security(account.id)) }) {
+            // The standard its new messages use.
+            when (security?.scheme) {
+                SecurityScheme.OPEN_PGP -> ListRowValue(stringResource(R.string.openpgp))
+                SecurityScheme.SMIME -> ListRowValue(stringResource(R.string.smime))
+                null -> Unit
+            }
+            ListRowChevron()
+        }
+        ListRow(stringResource(R.string.mailbox_behaviors), icon = NimbraIcon.Folder, onClick = { open(SettingsPage.MailboxBehaviors(account.id)) }) {
+            ListRowChevron()
+        }
+        if (account.kind == AccountKind.MICROSOFT) {
+            ListRow(stringResource(R.string.shared_mailboxes), icon = NimbraIcon.Users, onClick = { open(SettingsPage.SharedMailboxes(account.id)) }) {
+                if (account.sharedMailboxes.isNotEmpty()) ListRowValue("%,d".format(account.sharedMailboxes.size))
+                ListRowChevron()
+            }
+        }
+    }
+}
+
+/**
+ * How the account's inbox is divided: off, categories, or Important and Other; which of it
+ * notifies; and for Gmail, whether Nimbra also moves mail in Gmail itself, asked first with
+ * what it does there.
+ */
+@Composable
+private fun CategoriesGroup(model: AppModel, account: Account, categories: InboxCategories?) {
+    LaunchedEffect(account.id) { model.loadCategories(account.id) }
+    if (categories == null) return
+    val style = categories.style
+    val divided = style != CategoryStyle.OFF
+    val sortsOnGmail = divided && account.kind == AccountKind.GMAIL
+    var asksGmail by rememberSaveable { mutableStateOf(false) }
+    if (asksGmail) {
+        AskDialog(
+            stringResource(R.string.sort_on_gmail_question),
+            stringResource(R.string.sort_on_gmail_explained),
+            confirm = stringResource(R.string.continue_word),
+            makes = true,
+            onDismiss = { asksGmail = false },
+        ) { model.sortOnGmail(account.id, true) }
+    }
+    GroupCard {
+        MenuRow(
+            stringResource(R.string.inbox_categories),
+            selection = style,
+            options = listOf(
+                CategoryStyle.OFF to stringResource(R.string.setting_off),
+                CategoryStyle.CATEGORIES to stringResource(R.string.categories_style),
+                CategoryStyle.IMPORTANT_OTHER to stringResource(R.string.categories_important_other),
+            ),
+            onSelect = { model.pickCategoryStyle(account.id, it) },
+            icon = NimbraIcon.Inbox,
+            divider = false,
+        )
+        if (divided) {
+            ToggleRow(stringResource(R.string.important_only), categories.importantOnly, { model.notifyImportantOnly(account.id, it) }, icon = NimbraIcon.Bell)
+        }
+        if (sortsOnGmail) {
+            ToggleRow(
+                stringResource(R.string.sort_on_gmail), categories.sortOnGmail,
+                { on -> if (on) asksGmail = true else model.sortOnGmail(account.id, false) }, icon = NimbraIcon.Sort,
+            )
+        }
+    }
+    GroupFootnote(
+        listOfNotNull(
+            stringResource(R.string.inbox_categories_footnote),
+            when (style) {
+                CategoryStyle.OFF -> null
+                CategoryStyle.CATEGORIES -> stringResource(R.string.important_only) + ": " + stringResource(R.string.important_only_categories)
+                CategoryStyle.IMPORTANT_OTHER -> stringResource(R.string.important_only) + ": " + stringResource(R.string.important_only_important)
+            },
+            if (sortsOnGmail) stringResource(R.string.sort_on_gmail) + ": " + stringResource(R.string.sort_on_gmail_footnote) else null,
+        ).joinToString("\n"),
+    )
 }
 
 /** The account's signatures, the default marked, then New signature. */

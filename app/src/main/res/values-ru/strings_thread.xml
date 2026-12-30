@@ -150,4 +150,17 @@
         <item quantity="other">%1$s, %2$s и ещё %3$d</item>
     </plurals>
     <string name="shows_hidden_messages">Показывает скрытые письма</string>
+    <string name="full_link">Полная ссылка</string>
+    <string name="event_all_day">Весь день</string>
+    <string name="copy_nimbra_link">Скопировать ссылку Nimbra</string>
+    <string name="link_copied">Ссылка скопирована</string>
+    <string name="link_not_found">Nimbra не нашла это письмо в ваших аккаунтах.</string>
+    <string name="link_not_understood">Nimbra не может открыть эту ссылку.</string>
+    <string name="more_files">Ещё %1$s</string>
+    <plurals name="more_files_label">
+        <item quantity="one">Показать ещё %d вложение</item>
+        <item quantity="few">Показать ещё %d вложения</item>
+        <item quantity="many">Показать ещё %d вложений</item>
+        <item quantity="other">Показать ещё %d вложения</item>
+    </plurals>
 </resources>

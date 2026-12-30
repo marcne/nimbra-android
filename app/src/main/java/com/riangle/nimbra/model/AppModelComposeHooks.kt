@@ -1,5 +1,9 @@
 package com.riangle.nimbra.model
 
+import com.riangle.nimbra.R
+import com.riangle.nimbra.core.Alias
+import com.riangle.nimbra.core.DraftMessage
+import com.riangle.nimbra.core.MailTemplate
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.ScheduledOutcome
 import com.riangle.nimbra.core.ScheduledReport
@@ -10,6 +14,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 // What other areas call to write and send (iOS: AppModel+ComposeHooks.swift): the Thread
 // screen (`startAnswer`, `startUnsubscribe`), Drafts (`openDraft`), the tab bar
@@ -20,14 +25,21 @@ import kotlinx.coroutines.launch
 
 /**
  * A new, empty message from the account shown, from Gmail's default address (as in Gmail),
- * with that address's signature. From the Compose button beside the tab bar.
+ * with that address's signature. From the Compose button beside the tab bar; from Mailboxes ›
+ * Templates, with a [template]'s subject and text in it.
  */
-fun AppModel.startCompose() {
+fun AppModel.startCompose(template: MailTemplate? = null) {
     val from = _state.value.defaultFrom ?: return
     work.launch {
         val composer = Composer(Composer.Kind.New, from, functions)
         composer.alias = _state.value.account(from)?.newMessageAlias
         composer.signature = startingSignature(from, composer.alias)
+        composer.applyAlwaysBcc(_state.value.alwaysBcc(from))
+        startProtected(composer)
+        if (template != null) {
+            composer.subject = template.subject
+            composer.template = template.html
+        }
         present(composer)
     }
 }
@@ -43,8 +55,12 @@ fun AppModel.startAnswer(answer: Answer, to: ThreadKey) {
         val state = _state.value
         val date = state.opened[to]?.latest?.timestampMs ?: state.thread(to)?.timestampMs ?: now()
         val dateText = answerDate.format(Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()))
-        val started = engine(to.accountId, report = true) {
-            it.startAnswer(to.accountId, to.threadId, answer.kind, dateText)
+        // What it answers is read again: an answer to encrypted mail is encrypted from the start,
+        // and one whose conversation cannot be read does not start.
+        val (started, asked) = engine(to.accountId, report = true) {
+            val started = it.startAnswer(to.accountId, to.threadId, answer.kind, dateText)
+            // From one message's row, that message alone is answered, whatever came after it.
+            started to answerProtection(it.threadOf(to).messages)
         } ?: return@launch
         val composer = Composer(answer.composerKind, to.accountId, functions)
         composer.answers = to
@@ -60,8 +76,16 @@ fun AppModel.startAnswer(answer: Answer, to: ThreadKey) {
         composer.signature = started.signature?.let { Composer.Signature(it) }
         // From the alias the answered message was sent to, as on the Mac.
         composer.alias = _state.value.account(to.accountId)?.alias(started.from)
+        composer.applyAlwaysBcc(_state.value.alwaysBcc(to.accountId))
+        composer.protection = asked
+        startProtected(composer)
         present(composer)
     }
+}
+
+/** Reads what the account's new messages ask for; one it cannot be read for says so, and is not saved or sent until it is. */
+private suspend fun AppModel.startProtected(composer: Composer) {
+    ensureProtection(composer)?.let { composer.notice = refusal(it, composer.from) }
 }
 
 /** The answered message's date, as the quote's "On … wrote:" line says it. */
@@ -78,9 +102,10 @@ fun AppModel.openDraft(thread: ThreadKey) {
     val host = host ?: return
     work.launch {
         val byId = savedDrafts[thread]
-        val draft = try {
+        val (draft, isScheduled) = try {
             host.call { engine ->
-                if (byId != null) engine.draft(thread.accountId, byId) else engine.draftForThread(thread.accountId, thread.threadId)
+                val draft = if (byId != null) engine.draft(thread.accountId, byId) else engine.draftForThread(thread.accountId, thread.threadId)
+                draft to engine.scheduledSends(thread.accountId).any { it.draftId == draft.id }
             }
         } catch (error: MailError) {
             if (!isDraftGone(error)) {
@@ -105,18 +130,34 @@ fun AppModel.openDraft(thread: ThreadKey) {
             return@launch
         }
         reached(thread.accountId)
-        val composer = Composer.draft(draft, thread.accountId, functions)
-        composer.alias = _state.value.account(thread.accountId)?.alias(draft.from?.address)
-        composer.isKeptDraft = true
-        composer.listedAs = thread
-        composer.inDraftsAt = now()
-        composer.signature?.let { signature ->
-            // Its id, when it is one of the account's signatures as they are now.
-            val known = signatures(thread.accountId)
-            composer.signature = signature.copy(id = known.firstOrNull { it.html == signature.html }?.id)
-        }
-        present(composer)
+        // One that is to go by itself is opened as from Scheduled, so it cannot go meanwhile.
+        if (isScheduled) openScheduledDraft(thread.accountId, draft.id, thread) else openDraft(draft, thread)
     }
+}
+
+/** Opens a draft just read to go on writing it; [thread]: its row in Drafts; [scheduledAt]: when it goes by itself. */
+internal suspend fun AppModel.openDraft(draft: DraftMessage, thread: ThreadKey, scheduledAt: Long? = null): Composer {
+    val composer = Composer.draft(draft, thread.accountId, functions)
+    composer.alias = _state.value.account(thread.accountId)?.alias(draft.from?.address)
+    composer.isKeptDraft = true
+    composer.scheduledAt = scheduledAt
+    if (scheduledAt != null) composer.notice = Words.At(R.string.scheduled_draft_opened, scheduledAt)
+    composer.recognizeAlwaysBcc(_state.value.alwaysBcc(thread.accountId))
+    if (scheduledAt != null) composer.listedRecipients = composer.recipients
+    composer.savedChips = composer.chips
+    composer.listedAs = thread
+    composer.inDraftsAt = now()
+    composer.signature?.let { signature ->
+        // Its id, when it is one of the account's signatures as they are now.
+        val known = signatures(thread.accountId)
+        // One with a picture comes back with the picture itself in it.
+        val same = known.firstOrNull { it.html == signature.html }
+            ?: known.firstOrNull { SignaturePictures.SCHEME in it.html && signatureShown(it.html) == signature.html }
+        composer.signature = signature.copy(id = same?.id)
+    }
+    loadSecurity(composer)
+    present(composer)
+    return composer
 }
 
 /** The engine found no draft for the thread: core's `DraftGone`, which arrives as `NotFound` or as its own words. */
@@ -128,22 +169,39 @@ fun isDraftGone(error: MailError): Boolean = when (error) {
 
 /**
  * A `mailto:` link (tapped in a message, or another app's) as a new message. False when it is
- * not one, or there is no account to write from yet.
+ * not one, or there is no account to write from yet. Its `from=` picks From only when it is one
+ * of the user's own accounts that is on, or an alias of one ([AppState.ownSender]): a link is
+ * anyone's, so any other address leaves From as it would be.
  */
 fun AppModel.openMailto(link: String): Boolean {
     val state = _state.value
     if (state.phase != Phase.SignedIn) return false
-    val from = state.defaultFrom ?: return false
+    val default = state.defaultFrom ?: return false
     val mailto = functions.parseMailto(link) ?: return false
+    val asked = state.ownSender(mailto.from)
+    val from = asked?.first ?: default
     val composer = Composer.mailto(mailto, from, functions)
-    val alias = state.account(from)?.newMessageAlias
+    val alias = if (asked != null) asked.second else state.account(from)?.newMessageAlias
     composer.alias = alias
+    composer.applyAlwaysBcc(state.alwaysBcc(from))
     present(composer)
     work.launch {
         val signature = startingSignature(from, alias)
         if (composer.signature == null && composer.from == from && composer.alias == alias) composer.signature = signature
+        startProtected(composer)
     }
     return true
+}
+
+/**
+ * The account, and its alias, that sends from [address] ("Name <address>" too): an account's own
+ * address first, then an alias, the default account's before another's. Null when it is none of
+ * the accounts that are on.
+ */
+fun AppState.ownSender(address: String?): Pair<String, Alias?>? {
+    val asked = address?.let(Recipients::address)?.takeIf { it.isNotEmpty() } ?: return null
+    accounts.firstOrNull { it.email.equals(asked, ignoreCase = true) }?.let { return it.id to null }
+    return accounts.sortedByDescending { it.id == defaultFrom }.firstNotNullOfOrNull { account -> account.alias(asked)?.let { account.id to it } }
 }
 
 /**
@@ -163,25 +221,35 @@ fun AppModel.startUnsubscribe(to: String, subject: String, body: String, account
     composer.text = body
     composer.written = if (body.isEmpty()) "<div><br></div>" else functions.textToHtml(body)
     composer.signature = null
+    composer.applyAlwaysBcc(_state.value.alwaysBcc(accountId))
+    // Exactly what the list asked for: no key with it.
+    composer.wantsKey = false
     present(composer)
+    work.launch { startProtected(composer) }
 }
 
 // The outbox, for the background work
 
 /**
  * Catches every account up: what an earlier run left (`unsent`), Send later that is due
- * (`sendDueWithReport`), then what waited for the connection (`catchUp`). Safe to call often:
- * from the front (`stayOnTime`) and from a background refresh (`runBackgroundRefresh`).
+ * (`sendDueWithReport`), then what waited for the connection (`catchUp`). Messages closed
+ * unsaved are saved first ([saveHeldDrafts]). Safe to call often:
+ * from the front (`stayOnTime`) and from a background refresh (`runBackgroundRefresh`,
+ * [inBackground]).
  */
-suspend fun AppModel.catchUpOutbox() {
+suspend fun AppModel.catchUpOutbox(inBackground: Boolean = false) {
     // Signed in, or a background refresh's model, which lists the accounts without starting.
     if (_state.value.accounts.isEmpty()) return
+    if (!inBackground) restoreHeldDrafts()
     for (account in _state.value.accounts.map { it.id }) {
+        saveHeldDrafts(account, inBackground)
         pickUpUnsent(account)
-        val reports = engine(account) { it.sendDueWithReport(account) } ?: emptyList()
+        // Never while one of them is being taken off to be opened (openHeldSend).
+        val reports = sendLaterLock.withLock { sendDue(account) } ?: emptyList()
         scheduledReported(reports)
         loadPendingWork(account)
         loadScheduled(account)
+        checkHeldSends(account, inBackground)
         val state = _state.value
         if ((state.waitingMessages[account] ?: 0) <= 0 && (state.queuedChanges[account] ?: 0) <= 0) continue
         val done = engine(account) { it.catchUp(account) } ?: continue
@@ -195,21 +263,27 @@ suspend fun AppModel.catchUpOutbox() {
 }
 
 /**
- * What became of the send-later messages that left the list. One whose server never answered
- * may have gone: it is never sent again by itself and stays in Drafts, so the toast asks to
- * check Sent first, once (it is off the list after). The rest, sent or found gone, are said
- * as before, with a note when a copy is not in Sent yet.
+ * What became of the send-later messages that left the list, in one toast, what asks for a look
+ * first. One whose draft is gone is never said to be sent. One whose server never answered may
+ * have gone: it is never sent again by itself and stays in Drafts, so the toast asks to check
+ * Sent first, once (it is off the list after). Those sent have a note when a copy is not in
+ * Sent yet.
  */
-private fun AppModel.scheduledReported(reports: List<ScheduledReport>) {
+internal fun AppModel.scheduledReported(reports: List<ScheduledReport>) {
+    val gone = reports.filter { it.outcome is ScheduledOutcome.Gone }
     val unknown = reports.filter { it.outcome is ScheduledOutcome.Unknown }
+    val sent = reports.mapNotNull { it.outcome as? ScheduledOutcome.Sent }
+    val copy = mostWorthTelling(sent.map { it.sentCopy })
+    val parts = buildList {
+        gone.forEach { add(Toast.What.ScheduledGone(it.subject)) }
+        if (unknown.size == 1) add(Toast.What.MaybeSent(unknown[0].subject, inDrafts = true))
+        if (unknown.size > 1) add(Toast.What.ScheduledMaybeSent(unknown.size))
+        if (sent.isNotEmpty()) add(Toast.What.ScheduledSent(sent.size, copy))
+    }
     when {
-        unknown.size == 1 ->
-            show(Toast(Toast.What.MaybeSent(unknown[0].subject, inDrafts = true), durationMs = Toast.TELLING_MS))
-        unknown.size > 1 -> show(Toast(Toast.What.ScheduledMaybeSent(unknown.size), durationMs = Toast.TELLING_MS))
-        reports.isNotEmpty() -> {
-            val copy = mostWorthTelling(reports.map { (it.outcome as? ScheduledOutcome.Sent)?.sentCopy })
-            show(sentToast(Toast.What.ScheduledSent(reports.size, copy), copy))
-        }
+        parts.isEmpty() -> Unit
+        gone.isEmpty() && unknown.isEmpty() -> show(sentToast(parts[0], copy))
+        else -> show(Toast(parts.singleOrNull() ?: Toast.What.ScheduledOutcomes(parts), durationMs = Toast.TELLING_MS))
     }
 }
 

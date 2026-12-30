@@ -27,46 +27,55 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.riangle.nimbra.R
-import com.riangle.nimbra.core.SnoozedThread
 import com.riangle.nimbra.app.regular.ComposeSheet
-import com.riangle.nimbra.design.NimbraTextStyle
-import com.riangle.nimbra.design.NimbraTheme
-import com.riangle.nimbra.design.text
-import com.riangle.nimbra.engine.MailError
+import com.riangle.nimbra.core.SnoozedThread
 import com.riangle.nimbra.design.LocalAccountPhotos
 import com.riangle.nimbra.design.LocalAccountStripes
-import com.riangle.nimbra.design.engineColor
+import com.riangle.nimbra.design.LocalAvatarColors
+import com.riangle.nimbra.design.LocalOwnAddresses
 import com.riangle.nimbra.design.LocalSenderPictures
 import com.riangle.nimbra.design.LocalSubjectOwnLine
+import com.riangle.nimbra.design.NimbraTextStyle
+import com.riangle.nimbra.design.NimbraTheme
 import com.riangle.nimbra.design.ShortScreen
+import com.riangle.nimbra.design.engineColor
+import com.riangle.nimbra.design.text
+import com.riangle.nimbra.engine.MailError
 import com.riangle.nimbra.features.addaccount.AddAccountSheet
 import com.riangle.nimbra.features.compose.ComposeScreen
-import com.riangle.nimbra.features.settings.SettingsSheet
-import com.riangle.nimbra.model.AppState
-import com.riangle.nimbra.model.keepSystemContactsCurrent
-import com.riangle.nimbra.model.loadAccountPhotos
-import com.riangle.nimbra.model.ownAddresses
 import com.riangle.nimbra.features.notifications.NotificationAskSheet
+import com.riangle.nimbra.features.filters.FilterSheet
+import com.riangle.nimbra.features.settings.SettingsSheet
 import com.riangle.nimbra.features.welcome.WelcomeScreen
 import com.riangle.nimbra.model.AddAccountStart
 import com.riangle.nimbra.model.AppModel
+import com.riangle.nimbra.model.AppState
+import com.riangle.nimbra.model.HeldSend
 import com.riangle.nimbra.model.Phase
 import com.riangle.nimbra.model.accountStripes
-import com.riangle.nimbra.model.palette
-import com.riangle.nimbra.model.signIn
 import com.riangle.nimbra.model.addAccount
 import com.riangle.nimbra.model.closeAddAccount
 import com.riangle.nimbra.model.dismissAlert
-import com.riangle.nimbra.model.learnContacts
-import com.riangle.nimbra.model.notNowNotifications
 import com.riangle.nimbra.model.followNetwork
+import com.riangle.nimbra.model.keepSystemContactsCurrent
+import com.riangle.nimbra.model.learnContacts
+import com.riangle.nimbra.model.leaveHeldSend
+import com.riangle.nimbra.model.loadAccountPhotos
+import com.riangle.nimbra.model.notNowNotifications
+import com.riangle.nimbra.model.openHeldSend
+import com.riangle.nimbra.model.ownAddresses
+import com.riangle.nimbra.model.ownAddressesByAccount
 import com.riangle.nimbra.model.retryUnreadable
+import com.riangle.nimbra.model.saveHeldDrafts
 import com.riangle.nimbra.model.scheduleSnoozeReturns
+import com.riangle.nimbra.model.signIn
 import com.riangle.nimbra.model.stayCurrent
 import com.riangle.nimbra.model.stayOnTime
 import com.riangle.nimbra.model.turnOnNotifications
@@ -88,7 +97,7 @@ fun NimbraApp(model: AppModel) {
         if (!state.accountColors) {
             emptyMap()
         } else {
-            accountStripes(state.accounts, model.palette().map { it.hex })
+            accountStripes(state.accounts)
                 .mapNotNull { (id, hex) -> engineColor(hex)?.let { id to it } }
                 .toMap()
         }
@@ -96,10 +105,12 @@ fun NimbraApp(model: AppModel) {
 
     CompositionLocalProvider(
         LocalSenderPictures provides model.pictures,
+        LocalAvatarColors provides model.avatarColors,
         LocalAccountPhotos provides state.accountPictures.photos,
         // On a short screen the subject always shares its line with the message.
         LocalSubjectOwnLine provides (!window.isShort && (state.preferences?.subjectOwnLine ?: true)),
         LocalAccountStripes provides stripes,
+        LocalOwnAddresses provides remember(state.allAccounts) { state.ownAddressesByAccount },
     ) {
         Box(Modifier.fillMaxSize().background(NimbraTheme.colors.bgList)) {
             when (state.phase) {
@@ -131,6 +142,7 @@ fun NimbraApp(model: AppModel) {
                 ComposeScreen(model, state, composer)
             }
         }
+        FilterSheet(model, state, centred = window.layout == AppLayout.Regular, width = window.width, height = window.height)
         if (state.showsSettings) SettingsSheet(model, state, centred = window.layout == AppLayout.Regular, width = window.width, height = window.height)
     }
     state.addingAccount?.let { start -> AddAccount(model, start, state.isSigningIn) }
@@ -142,6 +154,8 @@ fun NimbraApp(model: AppModel) {
         )
     }
     state.alert?.let { error -> Alert(error) { model.dismissAlert() } }
+    // Never over what is being written, which Open would put away.
+    if (state.alert == null && state.composer == null) state.heldSends.firstOrNull()?.let { HeldSendDialog(it, model) }
     StayCurrent(model, state.phase, state.accountId, state.snoozes)
     KeepPictures(model, state)
     FollowNetwork(model, state)
@@ -159,7 +173,9 @@ private fun FollowNetwork(model: AppModel, state: AppState) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.followNetwork() }
     }
     LaunchedEffect(state.isOffline) {
-        if (!state.isOffline) model.retryUnreadable()
+        if (state.isOffline) return@LaunchedEffect
+        model.saveHeldDrafts()
+        model.retryUnreadable()
     }
     LaunchedEffect(state.hasNetwork) {
         if (state.hasNetwork) model.retryUnreadable()
@@ -246,6 +262,35 @@ private fun AddAccount(model: AppModel, start: AddAccountStart, isSigningIn: Boo
             )
         }
     }
+}
+
+/**
+ * A Send later message that was due and stayed here, as it cannot be protected as it asks: which,
+ * why, and Open (when this phone can read its draft). Kept out of screenshots and Recents, as
+ * its subject may be one that was to be encrypted.
+ */
+@Composable
+private fun HeldSendDialog(held: HeldSend, model: AppModel) {
+    val colors = NimbraTheme.colors
+    val subject = held.subject.trim()
+    val named = if (subject.isEmpty()) stringResource(R.string.a_message) else stringResource(R.string.quoted_subject, subject)
+    AlertDialog(
+        onDismissRequest = { model.leaveHeldSend(held) },
+        confirmButton = {
+            if (held.problem != null) {
+                TextButton({ model.openHeldSend(held) }) { Text(stringResource(R.string.open), style = NimbraTextStyle.BodyMedium.style, color = colors.accent) }
+            }
+        },
+        dismissButton = {
+            TextButton({ model.leaveHeldSend(held) }) {
+                Text(stringResource(if (held.problem != null) R.string.not_now else R.string.ok), style = NimbraTextStyle.BodyMedium.style, color = colors.accent)
+            }
+        },
+        title = { Text(stringResource(R.string.was_not_sent, named), style = NimbraTextStyle.Headline.style, color = colors.textPrimary) },
+        text = { Text(held.why.text() + " " + stringResource(R.string.it_is_in_drafts), style = NimbraTextStyle.Subhead.style, color = colors.textSecondary) },
+        containerColor = colors.surfaceRaised,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+    )
 }
 
 /** What the person did that failed: the error's title and words, and OK. */

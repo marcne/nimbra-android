@@ -132,4 +132,15 @@
         <item quantity="other">%1$s, %2$s és még %3$d személy</item>
     </plurals>
     <string name="shows_hidden_messages">Megjeleníti a rejtett üzeneteket</string>
+    <string name="full_link">Teljes hivatkozás</string>
+    <string name="event_all_day">Egész nap</string>
+    <string name="copy_nimbra_link">Nimbra-hivatkozás másolása</string>
+    <string name="link_copied">Hivatkozás másolva</string>
+    <string name="link_not_found">A Nimbra nem találta ezt az e-mailt a fiókjaiban.</string>
+    <string name="link_not_understood">A Nimbra nem tudja megnyitni ezt a hivatkozást.</string>
+    <string name="more_files">+%1$s további</string>
+    <plurals name="more_files_label">
+        <item quantity="one">%d további melléklet megjelenítése</item>
+        <item quantity="other">%d további melléklet megjelenítése</item>
+    </plurals>
 </resources>

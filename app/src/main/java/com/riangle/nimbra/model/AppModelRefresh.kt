@@ -29,7 +29,12 @@ internal suspend fun AppModel.refreshAll() {
         if (account.id == state.accountId && merged == null) state.inboxKey else ListingKey(account.id, Mailbox.Inbox)
     }
     coroutineScope {
-        for (key in keys) launch { refresh(key) }
+        for (key in keys) {
+            launch {
+                // Messages are fetched for the list shown only: nothing keeps the others'.
+                if (state.listsMessages(key.mailbox) && key != state.inboxKey) refreshBehindMessages(key) else refresh(key)
+            }
+        }
     }
     if (merged != null) {
         refreshEvery(merged.mailbox)
@@ -50,6 +55,7 @@ internal suspend fun AppModel.refreshAll() {
 suspend fun AppModel.stayCurrent() {
     if (_state.value.phase != Phase.SignedIn) return
     refreshAll()
+    sweepFilters()
     val account = _state.value.accountId
     // One watch for the run: it keeps its connection between waits.
     var watch: ChangeWatchInterface? = account?.let { id -> engine(id) { it.watch(id) } }
@@ -69,6 +75,7 @@ suspend fun AppModel.stayCurrent() {
             }
             if (!currentCoroutineContext().isActive) break
             refreshAll()
+            sweepFilters()
             // Still failing after two tries with the network there: say so. Back online, it goes
             // (iOS: `isOffline`'s didSet).
             _state.update { it.copy(isOfflineConfirmed = it.isOffline && (it.isOfflineConfirmed || offlineTries >= 2)) }

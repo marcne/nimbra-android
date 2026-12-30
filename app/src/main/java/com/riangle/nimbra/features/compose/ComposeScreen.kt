@@ -5,48 +5,53 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -56,13 +61,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -71,19 +69,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.unit.toSize
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -98,8 +97,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import com.riangle.nimbra.R
-import com.riangle.nimbra.design.ShortScreen
+import com.riangle.nimbra.core.MailTemplate
 import com.riangle.nimbra.core.Person
 import com.riangle.nimbra.core.SignatureInfo
 import com.riangle.nimbra.design.Brand
@@ -109,35 +109,49 @@ import com.riangle.nimbra.design.NavTitle
 import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
+import com.riangle.nimbra.design.ShortScreen
 import com.riangle.nimbra.design.NoticeRow
 import com.riangle.nimbra.design.RowDivider
+import com.riangle.nimbra.design.ToastView
 import com.riangle.nimbra.design.text
 import com.riangle.nimbra.features.inbox.CheckedItem
+import com.riangle.nimbra.features.templates.RenameTemplateSheet
+import com.riangle.nimbra.features.templates.SaveTemplateSheet
 import com.riangle.nimbra.model.AppModel
-import com.riangle.nimbra.model.watchDraft
 import com.riangle.nimbra.model.AppState
 import com.riangle.nimbra.model.ComposeDemo
 import com.riangle.nimbra.model.Composer
+import com.riangle.nimbra.model.SettingsOpening
+import com.riangle.nimbra.model.Words
 import com.riangle.nimbra.model.attach
 import com.riangle.nimbra.model.close
 import com.riangle.nimbra.model.composerChanged
 import com.riangle.nimbra.model.discard
+import com.riangle.nimbra.model.editSignature
+import com.riangle.nimbra.model.findKeys
+import com.riangle.nimbra.model.forgetDeletedTemplate
+import com.riangle.nimbra.model.fromAccounts
+import com.riangle.nimbra.model.functions
+import com.riangle.nimbra.model.openSettings
 import com.riangle.nimbra.model.refreshListedAliases
 import com.riangle.nimbra.model.removeFile
 import com.riangle.nimbra.model.removeKept
+import com.riangle.nimbra.model.resetSignature
 import com.riangle.nimbra.model.scheduleSend
 import com.riangle.nimbra.model.send
 import com.riangle.nimbra.model.sendLaterTimes
+import com.riangle.nimbra.model.sendWithout
+import com.riangle.nimbra.model.setAttachesKey
 import com.riangle.nimbra.model.setFrom
-import com.riangle.nimbra.model.fromAccounts
-import com.riangle.nimbra.model.editSignature
-import com.riangle.nimbra.model.resetSignature
+import com.riangle.nimbra.model.setProtection
 import com.riangle.nimbra.model.setSignature
-import com.riangle.nimbra.model.SettingsOpening
-import com.riangle.nimbra.model.openSettings
+import com.riangle.nimbra.model.showTemplates
+import com.riangle.nimbra.model.signatureShown
 import com.riangle.nimbra.model.signatures
 import com.riangle.nimbra.model.suggestions
+import com.riangle.nimbra.model.useTemplate
 import com.riangle.nimbra.model.vouched
+import com.riangle.nimbra.model.watchDraft
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -163,9 +177,10 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
     val subjectFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf<Composer.Field?>(null) }
     var suggestions by remember { mutableStateOf(emptyList<Person>()) }
-    // On a short screen a reply's address rows are one line, until it is tapped.
+    // On a short screen a reply's address rows are one line, until it is tapped. One that can be
+    // signed or encrypted keeps them, for its seal.
     var opened by remember(composer.id) { mutableStateOf(false) }
-    val isFolded = ShortScreen.on && !opened && composer.canFoldFields
+    val isFolded = ShortScreen.on && !opened && composer.canFoldFields && !composer.showsProtection && composer.block == null
     var isPickingFrom by remember { mutableStateOf(false) }
     var isClosing by remember { mutableStateOf(false) }
     var isPickingSignature by remember { mutableStateOf(false) }
@@ -194,6 +209,7 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
     var noticeHeight by remember { mutableFloatStateOf(0f) }
     val fieldsScroll = rememberScrollState()
     val bringers = remember { Composer.Field.entries.associateWith { BringIntoViewRequester() } }
+    val cardBringer = remember { BringIntoViewRequester() }
     val subjectBringer = remember { BringIntoViewRequester() }
     var isSubjectFocused by remember { mutableStateOf(false) }
     // The frames are kept in the window and read in the column under the status bar, where
@@ -210,6 +226,16 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
         model.work.launch { block() }
     }
 
+    val keyboard = LocalSoftwareKeyboardController.current
+    var isSavingTemplate by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<MailTemplate?>(null) }
+    val panel = rememberTemplatesPanel(isCovered = isSavingTemplate || renaming != null || isSchedulingLater || isLinking)
+    /** What the composer itself has to say, over the bar: the app's toasts are under it. */
+    var said by remember { mutableStateOf<ComposeSaid?>(null) }
+
+    /** The keyboard in the panel's place, in the field that has the focus, or in the message. */
+    fun writeAgain() = panel.giveWay { if (focused != null || isSubjectFocused) keyboard?.show() else editor.type() }
+
     fun close() {
         if (composer.hasContent && !composer.isKeptDraft) isClosing = true else model.close(composer)
     }
@@ -222,6 +248,13 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch { model.attach(Attachments.files(context.contentResolver, uris), composer) }
+    }
+
+    /** Puts the signature in the page, its own pictures in it (they are only shown: it is sent as it is kept). */
+    suspend fun showSignature() {
+        val signature = composer.signature
+        val shown = signature?.let { model.signatureShown(it.html) }
+        if (composer.signature == signature) editor.showSignature(shown, edited = signature?.isEdited == true)
     }
 
     // Sent or deleted from another device while it is open: said under the fields.
@@ -247,11 +280,17 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
         editor.focused = { isPickingFrom = false }
         editor.ready = {
             editor.load(composer.written, composer.quoted, focus = startsWriting)
-            editor.showSignature(composer.signature?.html, edited = composer.signature?.isEdited == true)
+            // Opened from Mailboxes › Templates: its text goes in, ready to go on after it.
+            composer.template?.let {
+                composer.template = null
+                editor.insertTemplate(it)
+                editor.type()
+            }
+            scope.launch { showSignature() }
             // The page's cursor is not enough: the keys go to the view with the focus.
             if (startsWriting) editor.focus()
         }
-        if (composer.to.isEmpty() && composer.kind != Composer.Kind.Draft) requesters.getValue(Composer.Field.To).requestFocus()
+        if (composer.template == null && composer.to.isEmpty() && composer.kind != Composer.Kind.Draft) requesters.getValue(Composer.Field.To).requestFocus()
         when (ComposeDemo.launch) {
             ComposeDemo.From, ComposeDemo.FromAlias -> isPickingFrom = true
             ComposeDemo.Suggestions -> requesters.getValue(Composer.Field.To).requestFocus()
@@ -259,9 +298,7 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
             else -> Unit
         }
     }
-    LaunchedEffect(composer.signature) {
-        editor.showSignature(composer.signature?.html, edited = composer.signature?.isEdited == true)
-    }
+    LaunchedEffect(composer.signature) { showSignature() }
     // What is typed in the field with the focus, for the suggestions; while typing goes on, a pause first.
     val query = focused?.let { composer.typing(it) }.orEmpty()
     LaunchedEffect(query, focused) {
@@ -286,6 +323,11 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
     }
     // The From menu closes first.
     BackHandler(enabled = isPickingFrom) { isPickingFrom = false }
+    LaunchedEffect(said) {
+        if (said == null) return@LaunchedEffect
+        delay(4_000)
+        said = null
+    }
 
     Box(
         Modifier
@@ -296,7 +338,11 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
                     event.key == Key.Escape && !isClosing -> {
-                        close()
+                        when {
+                            panel.isTall -> panel.shorten()
+                            panel.isShown -> writeAgain()
+                            else -> close()
+                        }
                         true
                     }
                     (event.key == Key.Enter || event.key == Key.NumPadEnter) && (event.isCtrlPressed || event.isMetaPressed) -> {
@@ -316,232 +362,299 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
                 shape = RoundedCornerShape(28.dp * backProgress)
                 clip = backProgress > 0f
             }
-            .background(colors.surfaceRaised)
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            .background(colors.surfaceRaised),
     ) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned {
-                origin = it.positionInWindow()
-                spaceHeight = it.size.height.toFloat()
-            },
-        ) {
-            // Folded, From is under the title: which address it goes out from always shows.
-            val from = (composer.alias?.address ?: state.account(composer.from)?.email).takeIf { isFolded }
-            Header(composer, from = from, onClose = ::close) {
-                focusManager.clearFocus()
-                later { model.send(composer) }
-            }
-            // The address rows over the message. They scroll on their own once they would
-            // leave the message too little room (ComposeWritingLayout), as with the keyboard up
-            // on a short screen, so what is being written stays in sight.
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val noticeRoom = if (composer.notice == null) 0f else with(density) { noticeHeight.toDp().value }
-                val fieldsRoom = ComposeWritingLayout(availableHeight = maxHeight.value - noticeRoom).fieldsHeight.dp
-                // The field being typed in stays in sight as the room changes.
-                LaunchedEffect(focused, isSubjectFocused, fieldsRoom) {
-                    val field = focused
-                    when {
-                        field != null -> bringers.getValue(field).bringIntoView()
-                        isSubjectFocused -> subjectBringer.bringIntoView()
-                    }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(panel.insets())) {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().onGloballyPositioned {
+                    origin = it.positionInWindow()
+                    spaceHeight = it.size.height.toFloat()
+                },
+            ) {
+                // Folded, From is under the title: which address it goes out from always shows.
+                val from = (composer.alias?.address ?: state.account(composer.from)?.email).takeIf { isFolded }
+                Header(composer, from = from, onClose = ::close) {
+                    focusManager.clearFocus()
+                    later { model.send(composer) }
                 }
-                Column(Modifier.fillMaxSize()) {
-                    Column(
-                        Modifier
-                            .heightIn(max = fieldsRoom)
-                            .frame { fieldsFrame = it }
-                            .verticalScroll(fieldsScroll),
-                    ) {
-                        if (isFolded) {
-                            FoldedFields(composer) { opened = true }
-                        } else {
-                        FromField(
-                            account = state.account(composer.from),
-                            alias = composer.alias,
-                            isPicking = isPickingFrom,
-                            pick = {
-                                focusManager.clearFocus()
-                                isPickingFrom = !isPickingFrom
-                            },
-                            modifier = Modifier.frame { fromFrame = it },
-                        )
-                        for (field in Composer.Field.entries) {
-                            if (field != Composer.Field.To && !composer.showsCcBcc) continue
-                            Box(Modifier.bringIntoViewRequester(bringers.getValue(field)).frame { fieldFrames[field] = it }) {
-                                RecipientField(
-                                    composer = composer,
-                                    field = field,
-                                    focus = requesters.getValue(field),
-                                    onFocused = { isFocused ->
-                                        if (isFocused) focused = field else if (focused == field) focused = null
+                // The address rows over the message. They scroll on their own once they would
+                // leave the message too little room (ComposeWritingLayout), as with the keyboard up
+                // on a short screen, so what is being written stays in sight.
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val noticeRoom = if (composer.notice == null) 0f else with(density) { noticeHeight.toDp().value }
+                    val fieldsRoom = ComposeWritingLayout(availableHeight = maxHeight.value - noticeRoom).fieldsHeight.dp
+                    // The field being typed in stays in sight as the room changes.
+                    LaunchedEffect(focused, isSubjectFocused, fieldsRoom) {
+                        val field = focused
+                        when {
+                            field != null -> bringers.getValue(field).bringIntoView()
+                            isSubjectFocused -> subjectBringer.bringIntoView()
+                        }
+                    }
+                    Column(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier
+                                .heightIn(max = fieldsRoom)
+                                .frame { fieldsFrame = it }
+                                .verticalScroll(fieldsScroll),
+                        ) {
+                            if (isFolded) {
+                                FoldedFields(composer) { opened = true }
+                            } else {
+                                FromField(
+                                    account = state.account(composer.from),
+                                    alias = composer.alias,
+                                    isPicking = isPickingFrom,
+                                    pick = {
+                                        focusManager.clearFocus()
+                                        isPickingFrom = !isPickingFrom
                                     },
-                                    changed = { model.composerChanged(composer) },
-                                    submit = {
-                                        composer.chipify(field, all = true)
-                                        when (field) {
-                                            Composer.Field.To -> if (composer.showsCcBcc) requesters.getValue(Composer.Field.Cc).requestFocus() else subjectFocus.requestFocus()
-                                            Composer.Field.Cc -> requesters.getValue(Composer.Field.Bcc).requestFocus()
-                                            Composer.Field.Bcc -> subjectFocus.requestFocus()
-                                        }
-                                    },
-                                    showCcBcc = if (field == Composer.Field.To && !composer.showsCcBcc) {
+                                    modifier = Modifier.frame { fromFrame = it },
+                                    seal = if (composer.showsProtection) {
                                         {
-                                            composer.showsCcBcc = true
-                                            scope.launch {
-                                                // Once Cc is laid out.
-                                                delay(16)
-                                                requesters.getValue(Composer.Field.Cc).requestFocus()
-                                            }
+                                            ProtectionSeal(
+                                                composer,
+                                                set = { sign, encrypt -> model.setProtection(sign, encrypt, composer) },
+                                                attach = { model.setAttachesKey(it, composer) },
+                                            )
                                         }
                                     } else {
                                         null
                                     },
                                 )
-                                // An arrow on the line between Cc and Bcc hides the two again, as on the
-                                // Mac; only while both are empty, so no recipient is ever hidden.
-                                if (field == Composer.Field.Bcc && composer.ccAndBccAreEmpty) {
-                                    HideCcBcc(Modifier.align(Alignment.TopEnd)) {
-                                        composer.showsCcBcc = false
-                                        requesters.getValue(Composer.Field.To).requestFocus()
+                                for (field in Composer.Field.entries) {
+                                    if (field != Composer.Field.To && !composer.showsCcBcc) continue
+                                    Box(Modifier.bringIntoViewRequester(bringers.getValue(field)).frame { fieldFrames[field] = it }) {
+                                        RecipientField(
+                                            composer = composer,
+                                            field = field,
+                                            focus = requesters.getValue(field),
+                                            onFocused = { isFocused ->
+                                                if (isFocused) focused = field else if (focused == field) focused = null
+                                            },
+                                            changed = { model.composerChanged(composer) },
+                                            submit = {
+                                                composer.chipify(field, all = true)
+                                                when (field) {
+                                                    Composer.Field.To -> if (composer.showsCcBcc) requesters.getValue(Composer.Field.Cc).requestFocus() else subjectFocus.requestFocus()
+                                                    Composer.Field.Cc -> requesters.getValue(Composer.Field.Bcc).requestFocus()
+                                                    Composer.Field.Bcc -> subjectFocus.requestFocus()
+                                                }
+                                            },
+                                            showCcBcc = if (field == Composer.Field.To && !composer.showsCcBcc) {
+                                                {
+                                                    composer.showsCcBcc = true
+                                                    scope.launch {
+                                                        // Once Cc is laid out.
+                                                        delay(16)
+                                                        requesters.getValue(Composer.Field.Cc).requestFocus()
+                                                    }
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                        // An arrow on the line between Cc and Bcc hides the two again, as on the
+                                        // Mac; only while both are empty, so no recipient is ever hidden.
+                                        if (field == Composer.Field.Bcc && composer.ccAndBccAreEmpty) {
+                                            HideCcBcc(Modifier.align(Alignment.TopEnd)) {
+                                                composer.showsCcBcc = false
+                                                requesters.getValue(Composer.Field.To).requestFocus()
+                                            }
+                                        }
                                     }
                                 }
+                                composer.block?.let { block ->
+                                    // Brought into sight: Send was tapped, and did not send.
+                                    LaunchedEffect(block) { cardBringer.bringIntoView() }
+                                    ProtectionCard(
+                                        block,
+                                        look = { model.findKeys(composer, onServer = it) },
+                                        sendWithout = { model.sendWithout(composer) },
+                                        modifier = Modifier.bringIntoViewRequester(cardBringer).padding(horizontal = 16.dp, vertical = 10.dp),
+                                    )
+                                }
+                                SubjectField(
+                                    composer, subjectFocus, onChange = { model.composerChanged(composer) },
+                                    modifier = Modifier
+                                        .bringIntoViewRequester(subjectBringer)
+                                        .onFocusChanged { isSubjectFocused = it.hasFocus },
+                                ) {
+                                    focusManager.clearFocus()
+                                    editor.focus()
+                                }
+                            }
+                            if (composer.files.isNotEmpty() || composer.kept.isNotEmpty()) {
+                                AttachmentStrip(
+                                    composer = composer,
+                                    removeFile = { model.removeFile(it, composer) },
+                                    removeKept = { model.removeKept(it, composer) },
+                                )
                             }
                         }
-                        SubjectField(
-                            composer, subjectFocus, onChange = { model.composerChanged(composer) },
-                            modifier = Modifier
-                                .bringIntoViewRequester(subjectBringer)
-                                .onFocusChanged { isSubjectFocused = it.hasFocus },
-                        ) {
-                            focusManager.clearFocus()
-                            editor.focus()
+                        composer.notice?.let { notice ->
+                            Box(Modifier.onSizeChanged { noticeHeight = it.height.toFloat() }) {
+                                // The one notice with good news: the keys were found.
+                                val found = notice == Words.Resource(R.string.keys_found)
+                                NoticeRow(if (found) NimbraIcon.ShieldCheck else NimbraIcon.Alert, if (found) colors.accentMint else colors.accentRose, notice.text(), textColor = colors.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
+                                RowDivider(Modifier.align(Alignment.TopStart))
+                            }
                         }
-                        }
-                        if (composer.files.isNotEmpty() || composer.kept.isNotEmpty()) {
-                            AttachmentStrip(
-                                composer = composer,
-                                removeFile = { model.removeFile(it, composer) },
-                                removeKept = { model.removeKept(it, composer) },
-                            )
-                        }
-                    }
-                    composer.notice?.let { notice ->
-                        Box(Modifier.onSizeChanged { noticeHeight = it.height.toFloat() }) {
-                            NoticeRow(NimbraIcon.Alert, colors.accentRose, notice.text(), textColor = colors.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
+                        Box(Modifier.weight(1f).fillMaxWidth().frame { editorFrame = it }) {
+                            ComposeEditor(editor, Modifier.fillMaxSize())
                             RowDivider(Modifier.align(Alignment.TopStart))
                         }
                     }
-                    Box(Modifier.weight(1f).fillMaxWidth().frame { editorFrame = it }) {
-                        ComposeEditor(editor, Modifier.fillMaxSize())
-                        RowDivider(Modifier.align(Alignment.TopStart))
+                }
+            }
+
+            // Over the fields under it, so nothing below moves while they come and go. With the
+            // fields scrolled, it hangs from the bottom of what shows of them, and scrolls itself
+            // if it is taller than the room left.
+            val suggestingIn = focused
+            val frame = suggestingIn?.let { fieldFrames[it] }?.inSpace()
+            val fields = fieldsFrame.inSpace()
+            if (suggestingIn != null && frame != null && suggestions.isNotEmpty() && frame.overlaps(fields)) {
+                val top = minOf(frame.bottom, fields.bottom)
+                val room = maxOf(0f, spaceHeight - top)
+                Box(
+                    Modifier
+                        .statusBarsPadding()
+                        .offset { IntOffset(0, top.toInt()) }
+                        .heightIn(max = with(density) { room.toDp() })
+                        .background(colors.surfaceRaised),
+                ) {
+                    Box(Modifier.verticalScroll(rememberScrollState())) {
+                        SuggestionList(suggestions, composer.typing(suggestingIn), vouched = state::vouched, pick = { person ->
+                            composer.add(person.address, suggestingIn)
+                            suggestions = emptyList()
+                            model.composerChanged(composer)
+                        })
                     }
+                    RowDivider(Modifier.align(Alignment.BottomStart))
                 }
             }
-        }
 
-        // Over the fields under it, so nothing below moves while they come and go. With the
-        // fields scrolled, it hangs from the bottom of what shows of them, and scrolls itself
-        // if it is taller than the room left.
-        val suggestingIn = focused
-        val frame = suggestingIn?.let { fieldFrames[it] }?.inSpace()
-        val fields = fieldsFrame.inSpace()
-        if (suggestingIn != null && frame != null && suggestions.isNotEmpty() && frame.overlaps(fields)) {
-            val top = minOf(frame.bottom, fields.bottom)
-            val room = maxOf(0f, spaceHeight - top)
-            Box(
-                Modifier
+            // An empty spot over the tapped signature, for its menu to come up from.
+            SignatureAnchor(
+                spot = signatureSpot,
+                editorTop = editorFrame.inSpace().top,
+                expanded = isPickingSignature,
+                signatures = signatures,
+                selected = composer.signature?.id,
+                isEdited = composer.signature?.isEdited == true,
+                reset = {
+                    isPickingSignature = false
+                    model.resetSignature(composer)
+                },
+                onDismiss = { isPickingSignature = false },
+                pick = { signature ->
+                    isPickingSignature = false
+                    model.setSignature(signature, composer)
+                },
+                create = {
+                    isPickingSignature = false
+                    knownSignatures = signatures.map { it.id }.toSet()
+                    model.openSettings(SettingsOpening.NewSignature(composer.from))
+                },
+            )
+
+            AnimatedVisibility(isPickingFrom, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(remember { MutableInteractionSource() }, indication = null) { isPickingFrom = false },
+                )
+            }
+            AnimatedVisibility(
+                isPickingFrom,
+                enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)),
+                exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)),
+                modifier = Modifier
                     .statusBarsPadding()
-                    .offset { IntOffset(0, top.toInt()) }
-                    .heightIn(max = with(density) { room.toDp() })
-                    .background(colors.surfaceRaised),
+                    .offset { IntOffset(0, fromFrame.inSpace().bottom.toInt() + with(density) { 2.dp.roundToPx() }) }
+                    .padding(start = maxOf(with(density) { fromFrame.inSpace().left.toDp() } + 89.dp, 16.dp), end = 12.dp),
             ) {
-                Box(Modifier.verticalScroll(rememberScrollState())) {
-                    SuggestionList(suggestions, composer.typing(suggestingIn), vouched = state::vouched, pick = { person ->
-                        composer.add(person.address, suggestingIn)
-                        suggestions = emptyList()
-                        model.composerChanged(composer)
-                    })
-                }
-                RowDivider(Modifier.align(Alignment.BottomStart))
+                FromMenu(
+                    // The Space shown's accounts, and the From's own when it is another Space's.
+                    accounts = state.fromAccounts(composer.from),
+                    selected = composer.from,
+                    selectedAlias = composer.alias,
+                    pick = { account, alias ->
+                        isPickingFrom = false
+                        later { model.setFrom(account, alias, composer) }
+                    },
+                    editAddresses = {
+                        isPickingFrom = false
+                        model.openSettings(SettingsOpening.Addresses(composer.from))
+                    },
+                    modifier = Modifier.widthIn(max = 320.dp),
+                )
             }
-        }
 
-        // An empty spot over the tapped signature, for its menu to come up from.
-        SignatureAnchor(
-            spot = signatureSpot,
-            editorTop = editorFrame.inSpace().top,
-            expanded = isPickingSignature,
-            signatures = signatures,
-            selected = composer.signature?.id,
-            isEdited = composer.signature?.isEdited == true,
-            reset = {
-                isPickingSignature = false
-                model.resetSignature(composer)
-            },
-            onDismiss = { isPickingSignature = false },
-            pick = { signature ->
-                isPickingSignature = false
-                model.setSignature(signature, composer)
-            },
-            create = {
-                isPickingSignature = false
-                knownSignatures = signatures.map { it.id }.toSet()
-                model.openSettings(SettingsOpening.NewSignature(composer.from))
-            },
-        )
-
-        AnimatedVisibility(isPickingFrom, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(remember { MutableInteractionSource() }, indication = null) { isPickingFrom = false },
-            )
-        }
-        AnimatedVisibility(
-            isPickingFrom,
-            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)),
-            exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)),
-            modifier = Modifier
-                .statusBarsPadding()
-                .offset { IntOffset(0, fromFrame.inSpace().bottom.toInt() + with(density) { 2.dp.roundToPx() }) }
-                .padding(start = maxOf(with(density) { fromFrame.inSpace().left.toDp() } + 89.dp, 16.dp), end = 12.dp),
-        ) {
-            FromMenu(
-                // The Space shown's accounts, and the From's own when it is another Space's.
-                accounts = state.fromAccounts(composer.from),
-                selected = composer.from,
-                selectedAlias = composer.alias,
-                pick = { account, alias ->
-                    isPickingFrom = false
-                    later { model.setFrom(account, alias, composer) }
+            FormattingBar(
+                editor = editor,
+                hasAttachments = composer.files.isNotEmpty() || composer.kept.isNotEmpty(),
+                isSchedulingLater = isSchedulingLater,
+                showsTemplates = panel.isShown,
+                attachPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                attachFiles = { documents.launch(arrayOf("*/*")) },
+                templates = {
+                    said = null
+                    if (panel.isShown) {
+                        writeAgain()
+                    } else {
+                        isPickingFrom = false
+                        model.showTemplates()
+                        panel.show()
+                    }
                 },
-                editAddresses = {
-                    isPickingFrom = false
-                    model.openSettings(SettingsOpening.Addresses(composer.from))
+                link = {
+                    linkText = editor.link?.replace("mailto:", "").orEmpty()
+                    isLinking = true
                 },
-                modifier = Modifier.widthIn(max = 320.dp),
+                sendLater = {
+                    focusManager.clearFocus()
+                    editor.blur()
+                    isSchedulingLater = true
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
+            ComposeToast(said, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp))
         }
-
-        FormattingBar(
-            editor = editor,
-            hasAttachments = composer.files.isNotEmpty() || composer.kept.isNotEmpty(),
-            isSchedulingLater = isSchedulingLater,
-            attachPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            attachFiles = { documents.launch(arrayOf("*/*")) },
-            link = {
-                linkText = editor.link?.replace("mailto:", "").orEmpty()
-                isLinking = true
+        TemplatesPanel(
+            panel = panel,
+            model = model,
+            templates = state.templates,
+            canSave = composer.isWritten,
+            onPick = { template ->
+                said = null
+                model.useTemplate(template, composer)
+                editor.insertTemplate(template.html)
+                panel.giveWay { editor.type() }
             },
-            sendLater = {
-                focusManager.clearFocus()
-                editor.blur()
-                isSchedulingLater = true
+            onSave = {
+                model.forgetDeletedTemplate()
+                said = null
+                if (composer.isWritten) {
+                    isSavingTemplate = true
+                } else {
+                    // The search covers the composer: closed, so what is said shows.
+                    panel.shorten()
+                    said = ComposeSaid.NothingWritten
+                }
             },
-            modifier = Modifier.align(Alignment.BottomCenter),
+            onRename = { renaming = it },
         )
     }
 
+    if (isSavingTemplate) {
+        SaveTemplateSheet(model, composer, onSaved = { said = ComposeSaid.TemplateSaved(it) }) {
+            isSavingTemplate = false
+            writeAgain()
+        }
+    }
+    renaming?.let { template -> RenameTemplateSheet(model, template) { renaming = null } }
     if (isClosing) {
         SaveDraftDialog(
             save = {
@@ -578,10 +691,33 @@ fun ComposeScreen(model: AppModel, state: AppState, composer: Composer) {
     if (isSchedulingLater) {
         SendLaterSheet(
             subject = composer.subject,
+            functions = model.functions,
             times = remember { model.sendLaterTimes },
             onDismiss = { isSchedulingLater = false },
             schedule = { at -> later { model.scheduleSend(composer, at) } },
         )
+    }
+}
+
+/** What the composer says over its bar. */
+private sealed interface ComposeSaid {
+    data class TemplateSaved(val name: String) : ComposeSaid
+    data object NothingWritten : ComposeSaid
+}
+
+@Composable
+private fun ComposeToast(said: ComposeSaid?, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = said,
+        modifier = modifier,
+        transitionSpec = { (slideInVertically { it / 2 } + fadeIn(tween(250))) togetherWith fadeOut(tween(200)) },
+        label = "said",
+    ) { shown ->
+        when (shown) {
+            null -> Unit
+            is ComposeSaid.TemplateSaved -> ToastView(NimbraIcon.Check, stringResource(R.string.template_saved, shown.name))
+            ComposeSaid.NothingWritten -> ToastView(NimbraIcon.Info, stringResource(R.string.template_empty))
+        }
     }
 }
 

@@ -50,6 +50,7 @@ import com.riangle.nimbra.model.SwipeChoice
 import com.riangle.nimbra.model.Swipes
 import com.riangle.nimbra.model.UndoSendDelay
 import com.riangle.nimbra.model.displayName
+import com.riangle.nimbra.model.filterCount
 import com.riangle.nimbra.model.standardPreferences
 
 /** Where Settings' first page goes, and what it changes. */
@@ -80,14 +81,14 @@ fun SettingsView(state: AppState, actions: SettingsActions, backup: @Composable 
     SettingsScreen(stringResource(R.string.settings), SheetLeading.Close, actions.close, scroll) {
         SettingsHeader(stringResource(R.string.accounts_header))
         GroupCard {
-            state.accounts.forEachIndexed { index, account ->
+            state.allAccounts.forEachIndexed { index, account ->
                 SettingsAccountRow(account, divider = index > 0) { actions.open(SettingsPage.Account(account.id)) }
             }
             ListRow(
                 stringResource(R.string.add_account),
                 icon = NimbraIcon.Plus,
                 titleColor = NimbraTheme.colors.accent,
-                divider = state.accounts.isNotEmpty(),
+                divider = state.allAccounts.isNotEmpty(),
                 iconSlot = 28.dp,
                 onClick = actions.addAccount,
             )
@@ -114,9 +115,19 @@ fun SettingsView(state: AppState, actions: SettingsActions, backup: @Composable 
                 ListRowValue(stringResource(if (preferences.notifications) R.string.setting_on else R.string.setting_off))
                 ListRowChevron()
             }
+            ListRow(stringResource(R.string.filters_title), icon = NimbraIcon.Sort, onClick = { actions.open(SettingsPage.Filters) }) {
+                if (state.filterCount > 0) ListRowValue("%,d".format(state.filterCount))
+                ListRowChevron()
+            }
             val blocked = state.accounts.sumOf { state.blockedSenders[it.id]?.size ?: 0 }
             ListRow(stringResource(R.string.blocked_senders), icon = NimbraIcon.Ban, onClick = { actions.open(SettingsPage.BlockedSenders) }) {
                 if (blocked > 0) ListRowValue("%,d".format(blocked))
+                ListRowChevron()
+            }
+            // People's OpenPGP keys.
+            ListRow(stringResource(R.string.keys), icon = NimbraIcon.Key, onClick = { actions.open(SettingsPage.Keys) }) {
+                val keys = state.keyBook.orEmpty().size
+                if (keys > 0) ListRowValue("%,d".format(keys))
                 ListRowChevron()
             }
         }
@@ -198,7 +209,7 @@ fun SettingsView(state: AppState, actions: SettingsActions, backup: @Composable 
     }
 }
 
-/** The kit's Account Row in Settings: the photo (28), name and address, its colour's dot, and the chevron. */
+/** The kit's Account Row in Settings: the photo (28), name and address, its colour's dot (Off, when it is turned off), and the chevron. */
 @Composable
 private fun SettingsAccountRow(account: Account, divider: Boolean, onClick: () -> Unit) {
     val colors = NimbraTheme.colors
@@ -218,7 +229,7 @@ private fun SettingsAccountRow(account: Account, divider: Boolean, onClick: () -
                 Text(account.displayName, style = NimbraTextStyle.Body.style, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(account.email, style = NimbraTextStyle.Footnote.style, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            AccountColorDot(account)
+            if (account.off) ListRowValue(stringResource(R.string.setting_off)) else AccountColorDot(account)
             ListRowChevron()
         }
     }

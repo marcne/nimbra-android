@@ -61,11 +61,12 @@ import com.riangle.nimbra.model.AppState
 import com.riangle.nimbra.model.ListChoice
 import com.riangle.nimbra.model.ThreadKey
 import com.riangle.nimbra.model.canReportSpam
-import com.riangle.nimbra.model.reportSpam
+import com.riangle.nimbra.model.canSnooze
 import com.riangle.nimbra.model.isLoading
 import com.riangle.nimbra.model.markDoneFromThread
 import com.riangle.nimbra.model.neighbours
 import com.riangle.nimbra.model.outsideInbox
+import com.riangle.nimbra.model.reportSpam
 import com.riangle.nimbra.model.startAnswer
 import com.riangle.nimbra.model.threadKeys
 import com.riangle.nimbra.model.trash
@@ -94,6 +95,8 @@ fun ThreadColumn(
     hideColumns: (() -> Unit)?,
     back: () -> Unit,
     keys: MailKeys?,
+    /** Answers the sender of a mail picked in Gatekeeper's list; null in any other. */
+    onAnswer: ((ThreadKey, accept: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = NimbraTheme.colors
@@ -110,7 +113,7 @@ fun ThreadColumn(
                 previous = previous?.let { { onSelect(it) } },
                 next = next?.let { { onSelect(it) } },
                 done = { scope.launch { model.markDoneFromThread(shown) } },
-                snooze = { snoozing.value = true },
+                snooze = { if (state.canSnooze(shown)) snoozing.value = true },
                 // In Trash it would be for good: that asks first, from the thread's menu.
                 trash = if (state.outsideInbox(shown) == Mailbox.Trash) null else ({ scope.launch { model.trash(shown) } }),
                 back = if (isFullScreen) back else null,
@@ -166,6 +169,7 @@ fun ThreadColumn(
                         snoozing = snoozing,
                         // Done, snoozed or trashed: the list moves the selection on.
                         onGone = {},
+                        onAnswer = onAnswer?.let { answer -> { accept -> answer(shown, accept) } },
                         onBack = back,
                     )
                 }

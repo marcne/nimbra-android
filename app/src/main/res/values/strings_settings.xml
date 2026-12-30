@@ -186,8 +186,8 @@
     <string name="clear">Clear</string>
     <string name="clear_footnote">Your mail stays on the server and downloads again as needed.</string>
     <string name="clear_footnote_contacts">Your mail stays on the server and downloads again as needed. What Nimbra keeps from Contacts is deleted too, and Contacts is turned off.</string>
-    <string name="clear_message">Nimbra deletes its copy of your mail from this phone. Your mail stays on the server and downloads again as needed. Snoozes and reminders, blocked senders, address suggestions, profile pictures and messages waiting to send from this phone are deleted too.</string>
-    <string name="clear_message_contacts">Nimbra deletes its copy of your mail from this phone. Your mail stays on the server and downloads again as needed. Snoozes and reminders, blocked senders, address suggestions, profile pictures and messages waiting to send from this phone are deleted too. What Nimbra keeps from Contacts is deleted too, and Contacts is turned off.</string>
+    <string name="clear_message">Nimbra deletes its copy of your mail from this phone. Your mail stays on the server and downloads again as needed. Blocked senders, address suggestions and profile pictures are deleted too.</string>
+    <string name="clear_message_contacts">Nimbra deletes its copy of your mail from this phone. Your mail stays on the server and downloads again as needed. Blocked senders, address suggestions and profile pictures are deleted too. What Nimbra keeps from Contacts is deleted too, and Contacts is turned off.</string>
     <string name="contacts_header">CONTACTS</string>
     <string name="contacts">Contacts</string>
     <string name="contacts_detail">Suggests addresses, finds people in search and shows their photos, from the contacts on this phone. Nothing is sent anywhere.</string>
@@ -237,4 +237,84 @@
     <string name="inbox_type">Inbox type</string>
     <string name="inbox_type_default">Default</string>
     <string name="inbox_type_starred_first">Starred first</string>
+    <!-- Settings › Notifications › Notification sound (iOS: NotificationSoundOption). -->
+    <string name="notification_sound">Notification sound</string>
+    <string name="sound_nimbra_chime">Nimbra Chime (Default)</string>
+    <string name="sound_classic_bell">Classic Bell</string>
+    <string name="sound_gentle_ping">Gentle Ping</string>
+    <string name="sound_subtle_chord">Subtle Chord</string>
+    <string name="sound_system">Android System Sound</string>
+    <!-- An account's page: turning it off, Always Bcc -->
+    <string name="turn_off_account">Turn off this account</string>
+    <string name="turn_on_account">Turn on this account</string>
+    <string name="turn_off_account_footnote">Nimbra stops checking it and leaves it out of your inboxes. Its sign-in and mail stay on this phone.</string>
+    <string name="account_off_footnote">Nimbra isn’t checking this account. Its sign-in and mail are still on this phone.</string>
+    <string name="account_last_on">At least one account stays on</string>
+    <string name="account_still_sending">A message from this account is still being sent. Turn it off again in a moment.</string>
+    <!-- %1$s: the account's address -->
+    <string name="account_turned_off">Turned off %1$s. Turn it on again in Settings › Accounts.</string>
+    <string name="always_bcc">Always Bcc</string>
+    <plurals name="address_count">
+        <item quantity="one">%d address</item>
+        <item quantity="other">%d addresses</item>
+    </plurals>
+    <string name="always_bcc_footnote">Every message this account sends, replies and forwards too, goes to these addresses as Bcc. Separate them with commas. Remove one from a message in its Bcc.</string>
+    <string name="always_bcc_placeholder">archive@example.com</string>
+    <!-- Mailbox behaviors: the folder used for each job. %1$s: a folder's name -->
+    <string name="mailbox_behaviors">Mailbox behaviors</string>
+    <string name="role_archive">Archive</string>
+    <string name="role_server_default">Server default</string>
+    <string name="role_default_folder">%1$s (default)</string>
+    <string name="role_gmail_footnote">Archiving can also add a label. Gmail keeps its own Trash, Spam, Sent and Drafts.</string>
+    <string name="role_missing_footnote">The folder picked is gone from the server, so its default is used.</string>
+    <string name="role_emptied_footnote">Emptying it deletes everything in this folder for good.</string>
+    <string name="role_trash_title">Use “%1$s” as Trash?</string>
+    <string name="role_spam_title">Use “%1$s” as Spam?</string>
+    <string name="role_use_trash">Use as Trash</string>
+    <string name="role_use_spam">Use as Spam</string>
+    <!-- Microsoft 365 shared mailboxes. %1$s: the address, or how many an account opens at most -->
+    <string name="shared_mailboxes">Shared mailboxes</string>
+    <string name="shared_mailboxes_footnote">Mailboxes you have Full Access to in Microsoft 365, such as support@.</string>
+    <string name="shared_mailbox_remove">Remove shared mailbox</string>
+    <string name="shared_mailbox_unavailable">Microsoft didn’t let you open %1$s. Check that you have Full Access to it and that IMAP is on for it (your admin can check both). A new permission can take up to an hour to work.</string>
+    <string name="not_an_email_address">That is not an email address.</string>
+    <string name="shared_mailbox_own_address">That is this account’s own address. Add a mailbox shared with it.</string>
+    <string name="shared_mailbox_already_there">That shared mailbox is already there.</string>
+    <string name="shared_mailbox_not_microsoft">Only a Microsoft account can open a shared mailbox this way.</string>
+    <string name="shared_mailbox_too_many">An account can open at most %1$s shared mailboxes.</string>
+    <!-- A signature's picture -->
+    <string name="signature_picture">Picture</string>
+    <string name="signature_picture_add">Add picture…</string>
+    <string name="signature_picture_adding">Adding…</string>
+    <string name="signature_picture_beside">Beside text</string>
+    <string name="signature_picture_above">Above text</string>
+    <string name="signature_picture_small">Small</string>
+    <string name="signature_picture_medium">Medium</string>
+    <string name="signature_picture_large">Large</string>
+    <string name="signature_picture_alt">Alt text</string>
+    <string name="signature_picture_alt_placeholder">Describe the picture for people who can’t see it</string>
+    <string name="signature_picture_footnote">A logo or photo: PNG, JPEG, GIF or WebP. It goes inside each message, not as an attachment.</string>
+    <string name="signature_picture_unreadable">The file couldn\'t be read.</string>
+    <string name="signature_picture_too_large">That file is over 10 MB. Choose a smaller one.</string>
+    <string name="signature_picture_not_picture">Nimbra can\'t use that file. Choose a PNG, JPEG, GIF or WebP picture.</string>
+    <string name="signature_picture_too_detailed">That picture is too detailed for a signature. A simpler logo works best.</string>
+    <string name="signature_picture_not_saved">The picture couldn\'t be saved on this phone.</string>
+    <!-- An account's page: how its inbox is divided -->
+    <string name="inbox_categories">Inbox categories</string>
+    <string name="inbox_categories_footnote">Categories (People, Notifications, Newsletters) or Important and Other.</string>
+    <string name="categories_style">Categories</string>
+    <string name="categories_important_other">Important &amp; Other</string>
+    <string name="sort_on_gmail">Sort on Gmail too</string>
+    <string name="sort_on_gmail_footnote">Moves automated mail out of Primary in Gmail itself, and lets you pick where a sender\'s mail goes.</string>
+    <string name="sort_on_gmail_question">Sort on Gmail too?</string>
+    <string name="sort_on_gmail_explained">Nimbra will move automated mail out of Primary in Gmail itself, so it moves on every device you use. Turning this off later doesn’t move it back.</string>
+    <string name="important_only">Notify only for important mail</string>
+    <string name="important_only_categories">Only People and Notifications.</string>
+    <string name="important_only_important">Only Important.</string>
+    <!-- Appearance: one row per email, and where attachments show -->
+    <string name="group_conversations">Group messages into conversations</string>
+    <string name="group_conversations_footnote">Replies sit together in one row. Off, the list shows each email on its own. Lists and search then need a connection.</string>
+    <string name="show_attachments">Show attachments</string>
+    <string name="attachments_below">Below message</string>
+    <string name="attachments_above">Above message</string>
 </resources>

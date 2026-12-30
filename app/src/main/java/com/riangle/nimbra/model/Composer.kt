@@ -4,16 +4,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.riangle.nimbra.core.AccountSecurity
 import com.riangle.nimbra.core.Alias
 import com.riangle.nimbra.core.AttachmentInfo
 import com.riangle.nimbra.core.DraftMessage
 import com.riangle.nimbra.core.MailtoDraft
+import com.riangle.nimbra.core.MessageProtection
 import com.riangle.nimbra.core.OutgoingFile
 import com.riangle.nimbra.core.OutgoingMessage
 import com.riangle.nimbra.core.Person
 import com.riangle.nimbra.core.ReplyRef
 import com.riangle.nimbra.core.SignatureInfo
 import com.riangle.nimbra.engine.EngineFunctions
+import com.riangle.nimbra.engine.MailError
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -55,7 +58,13 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
     }
 
     /** A file attached from this phone. Each is its own, even with the same name and bytes. */
-    class File(val name: String, val mime: String, val bytes: ByteArray) {
+    class File(
+        val name: String,
+        val mime: String,
+        val bytes: ByteArray,
+        /** The account's own public key (Attach my public key), not a file the person picked. */
+        val isOwnKey: Boolean = false,
+    ) {
         val id: Long = ids.incrementAndGet()
     }
 
@@ -75,11 +84,44 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
     var typingCc by mutableStateOf("")
     var typingBcc by mutableStateOf("")
     var showsCcBcc by mutableStateOf(false)
+    /**
+     * The addresses Always Bcc put in Bcc for the account it is from ([applyAlwaysBcc]): they go
+     * when From changes to another account. The person may take any of them out.
+     */
+    var alwaysBcc: List<String> = emptyList()
+        private set
+    /**
+     * What it asks for: signed, encrypted or both; null for neither. It is saved and sent so or
+     * not at all, never with less: only [AppModel.setProtection] (the person) takes anything away.
+     */
+    var protection by mutableStateOf<MessageProtection?>(null)
+        internal set
+    /** What the account it is from signs and encrypts with, once read; null while it is not known. */
+    var security by mutableStateOf<AccountSecurity?>(null)
+        internal set
+    /**
+     * The account whose new messages' protection is in [protection]. Any other than [from] means
+     * it is still to be read: nothing is saved or sent until it is ([AppModel.ensureProtection]).
+     */
+    internal var defaultsOf: String? = null
+    /** The account's public key as a file, to attach and to tell in a draft; null without one. */
+    internal var ownKey by mutableStateOf<OutgoingFile?>(null)
+    /** Attach my public key as asked before the key of the account in From is there; null to go by Settings. */
+    internal var wantsKey: Boolean? = null
+    /** Why it was not sent as it asks, until the person decides. */
+    var block by mutableStateOf<ProtectionBlock?>(null)
+        internal set
+    /** Why its last save failed, or was not tried; null once saved. What it says is only here until then. */
+    internal var saveRefused: MailError? = null
     var subject by mutableStateOf("")
     /** What was written, as the editor's HTML (a `<div>` per line, as on the Mac). */
     var written by mutableStateOf("")
     /** What was written, as text. */
     var text by mutableStateOf("")
+    /** A template it starts with, still to go in the editor's page (`ComposeEditorModel.insertTemplate`). */
+    var template: String? = null
+    /** Whether something is written, a picture too; neither the signature nor the quote is. */
+    val isWritten: Boolean get() = text.isNotBlank() || !TemplateText.isBlank(written)
     var signature by mutableStateOf<Signature?>(null)
     /** The signature as text, as the editor shows it (for the text part). */
     var signatureText by mutableStateOf("")
@@ -111,6 +153,27 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
     /** The Drafts thread it was opened from, and then the one its last save put it in. */
     var listedAs: ThreadKey? = null
     /**
+     * When its draft is to go by itself (Send later): opened from Scheduled or Drafts, it keeps
+     * that time as it is saved ([saveKeepingTime]). Null when it has none.
+     */
+    var scheduledAt: Long? = null
+    /** Nimbra itself took it off the schedule ([scheduledAt] is then only asked for): as it is, it could not go. */
+    internal var isOffSchedule = false
+    /** On the engine's Send later list, as far as is known here. */
+    internal val isScheduled: Boolean get() = scheduledAt != null && !isOffSchedule
+    /** Who the version on the schedule goes to ([recipients]); empty when none is. */
+    internal var listedRecipients = emptySet<String>()
+    /** Its chips as last saved: another change of them on a scheduled one is saved at once. */
+    internal var savedChips = emptyList<List<String>>()
+    internal val chips: List<List<String>> get() = listOf(to, cc, bcc)
+    /** Who it goes to now, each with its field: one moved to Bcc is out of To. */
+    internal val recipients: Set<String>
+        get() = Recipients.named(Recipients.field(to, typingTo), Recipients.field(cc, typingCc), Recipients.field(bcc, typingBcc))
+    /** Someone the version on the schedule still goes to was taken out. */
+    internal val hasLostRecipient: Boolean get() = isScheduled && !recipients.containsAll(listedRecipients)
+    /** It had gone at its time when a save looked ([sentAtItsTime]): Send waiting for that save sends nothing. */
+    internal var wentAtItsTime = false
+    /**
      * The user chose to keep it as a draft: opened from Drafts, or saved with Save draft.
      * Closing it then saves it without asking again, as on the Mac.
      */
@@ -127,6 +190,12 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
     /** A draft save is out; [resave] asks for another once it is back. */
     var isSaving = false
     var resave = false
+    /** Closed, by the person or by another message opening: what cannot be saved is kept, or comes back. */
+    internal var isClosed = false
+    /** It came back once because it could not be saved: closed again, it is kept instead ([keepUnsaved]). */
+    internal var hasComeBack = false
+    /** Names it among the messages kept on disk until they are saved ([HeldDraftStore]). */
+    internal var heldAs: String? = null
 
     /** Edits since it opened, and the last that was saved. */
     var edits by mutableIntStateOf(0)
@@ -142,11 +211,39 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
 
     /** Anything typed or attached. */
     val hasContent: Boolean
-        get() = text.isNotBlank() ||
-            (to + cc + bcc).isNotEmpty() ||
+        get() = text.isNotBlank() || written.contains("<img") ||
+            // Always Bcc's own addresses are nothing written.
+            (to + cc + bcc.filterNot { it.isIn(alwaysBcc) }).isNotEmpty() ||
             listOf(typingTo, typingCc, typingBcc).any { it.isNotBlank() } ||
             subject.isNotBlank() ||
-            files.isNotEmpty() || kept.isNotEmpty()
+            files.any { !it.isOwnKey } || kept.isNotEmpty()
+
+    /** The account's public key goes with it. */
+    val attachesKey: Boolean get() = files.any { it.isOwnKey } || kept.any(::isOwnKey)
+
+    /** Whether a file kept in a reopened draft is the account's public key, by its name (it has the key's id in it). */
+    private fun isOwnKey(file: AttachmentInfo): Boolean = ownKey?.let { file.name == it.name && file.mime.equals(it.mime, ignoreCase = true) } == true
+
+    /** Puts the account's public key on it. False when the account has none, or it cannot be read. */
+    internal fun attachKey(): Boolean {
+        if (attachesKey) return true
+        val key = ownKey ?: return false
+        files += File(key.name, key.mime, key.bytes, isOwnKey = true)
+        return true
+    }
+
+    internal fun detachKey() {
+        files = files.filterNot { it.isOwnKey }
+        kept = kept.filterNot(::isOwnKey)
+    }
+
+    /** What decides whether it can be protected as it asks, as it is now. */
+    val about: ProtectionAbout
+        get() = ProtectionAbout(
+            from, alias?.address?.lowercase(),
+            listOf(Recipients.field(to, typingTo), Recipients.field(cc, typingCc), Recipients.field(bcc, typingBcc)),
+            protection,
+        )
 
     fun chips(field: Field): List<String> = when (field) {
         Field.To -> to
@@ -196,6 +293,27 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
     }
 
     /**
+     * Always Bcc (Settings, the account's Addresses): puts its [addresses] in Bcc, in place of
+     * those put there for another account (the ones still there), leaving out any already in To,
+     * Cc or Bcc. Cc and Bcc show when it adds one, so what goes out is seen.
+     */
+    fun applyAlwaysBcc(addresses: List<String>) {
+        val before = alwaysBcc
+        val kept = bcc.filterNot { it.isIn(before) }
+        val typed = listOf(typingTo, typingCc, typingBcc).flatMap { it.split(',', ';') }.map(Recipients::address)
+        val added = mutableListOf<String>()
+        for (address in addresses) if (!address.isIn(to + cc + kept + typed + added)) added += address
+        if (kept.size != bcc.size || added.isNotEmpty()) bcc = kept + added
+        alwaysBcc = added
+        if (added.isNotEmpty()) showsCcBcc = true
+    }
+
+    /** A saved draft reopened: its Bcc stays as it was saved, and those of [addresses] in it go if From changes account. */
+    fun recognizeAlwaysBcc(addresses: List<String>) {
+        alwaysBcc = addresses.filter { it.isIn(bcc) }
+    }
+
+    /**
      * From changed from [old] to [from]: a reply keeps its thread only from its own account
      * (the engine sends one with an empty thread id as a new thread there).
      */
@@ -238,6 +356,7 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
                 kept = kept,
                 reply = reply,
                 from = alias?.let { Person(it.name, it.address) },
+                protection = protection,
             )
         }
 
@@ -270,6 +389,9 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
             composer.quoted = draft.quoted
             composer.kept = draft.attachments
             composer.reply = draft.reply
+            composer.protection = draft.protection?.orNone()
+            // As it was saved: the account's defaults are for new messages.
+            composer.defaultsOf = from
             composer.draftId = draft.id
             return composer
         }
@@ -311,6 +433,9 @@ class Composer(kind: Kind, from: String, internal val functions: EngineFunctions
         private val divTag = Regex("""</?div\b""")
     }
 }
+
+/** Whether the address is among [addresses], in any case. */
+private fun String.isIn(addresses: List<String>) = addresses.any { it.equals(this, ignoreCase = true) }
 
 /** How an answer is composed: a forward of either kind only differs in what it starts with. */
 val Answer.composerKind: Composer.Kind

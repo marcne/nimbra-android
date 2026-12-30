@@ -132,4 +132,15 @@
         <item quantity="other">%1$s, %2$s und %3$d weitere</item>
     </plurals>
     <string name="shows_hidden_messages">Zeigt die ausgeblendeten Nachrichten</string>
+    <string name="full_link">Vollständiger Link</string>
+    <string name="event_all_day">Ganztägig</string>
+    <string name="copy_nimbra_link">Nimbra-Link kopieren</string>
+    <string name="link_copied">Link kopiert</string>
+    <string name="link_not_found">Nimbra hat diese E-Mail in deinen Konten nicht gefunden.</string>
+    <string name="link_not_understood">Nimbra kann diesen Link nicht öffnen.</string>
+    <string name="more_files">+%1$s weitere</string>
+    <plurals name="more_files_label">
+        <item quantity="one">%d weiteren Anhang zeigen</item>
+        <item quantity="other">%d weitere Anhänge zeigen</item>
+    </plurals>
 </resources>

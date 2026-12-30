@@ -2,13 +2,13 @@ package com.riangle.nimbra.app
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -16,13 +16,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -50,44 +56,52 @@ import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.TabBar
 import com.riangle.nimbra.design.TabBarItem
 import com.riangle.nimbra.design.TabBarMeasures
+import com.riangle.nimbra.features.gatekeeper.GatekeeperScreen
 import com.riangle.nimbra.features.inbox.InboxScreen
 import com.riangle.nimbra.features.inbox.threadSwipes
-import com.riangle.nimbra.features.selection.SelectionActionBar
-import com.riangle.nimbra.features.selection.SelectionActionBarHeight
-import com.riangle.nimbra.model.isSelecting
+import com.riangle.nimbra.features.labels.LabelEditing
 import com.riangle.nimbra.features.mailboxes.EmptyBinDialogs
 import com.riangle.nimbra.features.mailboxes.MailboxListScreen
 import com.riangle.nimbra.features.mailboxes.MailboxesActions
 import com.riangle.nimbra.features.mailboxes.MailboxesScreen
+import com.riangle.nimbra.features.scheduled.ScheduledScreen
 import com.riangle.nimbra.features.search.SearchScreen
 import com.riangle.nimbra.features.labels.LabelEditing
-import com.riangle.nimbra.model.undoToast
+import com.riangle.nimbra.features.selection.SelectionActionBar
+import com.riangle.nimbra.features.selection.SelectionActionBarHeight
+import com.riangle.nimbra.features.spaces.SpacesBar
+import com.riangle.nimbra.features.spaces.foldsSpaces
+import com.riangle.nimbra.features.spaces.rememberSpacesBarState
+import com.riangle.nimbra.features.templates.TemplatesScreen
+import com.riangle.nimbra.features.thread.ThreadScreen
 import com.riangle.nimbra.model.cancelToast
+import com.riangle.nimbra.model.undoToast
 import com.riangle.nimbra.model.AddAccountStart
 import com.riangle.nimbra.model.AppModel
 import com.riangle.nimbra.model.AppState
+import com.riangle.nimbra.model.ListChoice
 import com.riangle.nimbra.model.ListingKey
-import com.riangle.nimbra.model.addAccount
 import com.riangle.nimbra.model.ThreadKey
+import com.riangle.nimbra.model.addAccount
+import com.riangle.nimbra.model.answerSender
+import com.riangle.nimbra.model.cancelToast
 import com.riangle.nimbra.model.endRelatedSearch
+import com.riangle.nimbra.model.isSelecting
 import com.riangle.nimbra.model.loadMoreInbox
 import com.riangle.nimbra.model.loadMoreMailbox
 import com.riangle.nimbra.model.mailboxOf
-import com.riangle.nimbra.model.notifiedThreadShown
-import com.riangle.nimbra.model.openSettings
-import com.riangle.nimbra.model.moveListedAccount
-import com.riangle.nimbra.model.setAccountSpace
-import com.riangle.nimbra.model.shownSpace
-import com.riangle.nimbra.model.switchSpaceBy
-import com.riangle.nimbra.features.spaces.SpaceSwitcherHost
-import com.riangle.nimbra.model.ListChoice
 import com.riangle.nimbra.model.markAllRead
+import com.riangle.nimbra.model.moveListedAccount
+import com.riangle.nimbra.model.notifiedThreadShown
+import com.riangle.nimbra.model.openDraft
+import com.riangle.nimbra.model.openSettings
 import com.riangle.nimbra.model.refreshCountingNew
 import com.riangle.nimbra.model.refreshInboxCountingNew
 import com.riangle.nimbra.model.refreshMailboxesShown
 import com.riangle.nimbra.model.routeId
 import com.riangle.nimbra.model.selectAccount
 import com.riangle.nimbra.model.selectSplit
+import com.riangle.nimbra.model.setAccountSpace
 import com.riangle.nimbra.model.setAppearance
 import com.riangle.nimbra.model.setInboxFilter
 import com.riangle.nimbra.model.setInboxMergesAccounts
@@ -96,8 +110,11 @@ import com.riangle.nimbra.model.showEveryAccountsMailboxes
 import com.riangle.nimbra.model.showInboxOf
 import com.riangle.nimbra.model.showListing
 import com.riangle.nimbra.model.showMailboxes
-import com.riangle.nimbra.model.openDraft
+import com.riangle.nimbra.model.shownSpace
 import com.riangle.nimbra.model.startCompose
+import com.riangle.nimbra.model.switchSpaceBy
+import com.riangle.nimbra.model.undoToast
+import com.riangle.nimbra.model.waiting
 import kotlinx.serialization.Serializable
 
 // Each tab keeps its own stack (a graph of its own, saved and restored as the tab changes).
@@ -105,16 +122,26 @@ import kotlinx.serialization.Serializable
 @Serializable private data object InboxRoute
 @Serializable private data class InboxThreadRoute(val accountId: String, val threadId: String)
 @Serializable private data object InboxSearchRoute
+/** Gatekeeper's list, of an account or (null) of every one of the Space, and a mail opened from it. */
+@Serializable private data class GatekeeperRoute(val accountId: String?)
+@Serializable private data class GatekeeperThreadRoute(val accountId: String, val threadId: String, val listed: String?)
 @Serializable private data object MailboxesTab
 @Serializable private data object MailboxesRoute
 @Serializable private data class MailboxRoute(val accountId: String, val mailbox: String)
+/** Scheduled, of an account or (null) of every one of the Space. */
+@Serializable private data class ScheduledRoute(val accountId: String?)
+/** The templates, from Mailboxes. */
+@Serializable private data object TemplatesRoute
 @Serializable private data class MailboxThreadRoute(val accountId: String, val threadId: String)
 @Serializable private data object MailboxesSearchRoute
+@Serializable private data class MailboxesGatekeeperRoute(val accountId: String?)
+@Serializable private data class MailboxesGatekeeperThreadRoute(val accountId: String, val threadId: String, val listed: String?)
 
 /**
  * Inbox and Mailboxes in the floating tab bar, and Compose beside it (iOS: MainTabView).
  * Each tab keeps its own stack; the open tab tapped again goes back to its first page, or up
- * to its top. The bar slides away under a thread or Search and back as they close.
+ * to its top. The bar slides away under a thread or Search and back as they close. With Spaces
+ * it folds between the tabs and the Spaces ([SpacesBar]).
  */
 @Composable
 fun MainTabs(model: AppModel, state: AppState) {
@@ -135,6 +162,10 @@ fun MainTabs(model: AppModel, state: AppState) {
     val showsBar = (destination == null || !destination.coversTabBar()) && !selecting
     val bottomInset = TabBarMeasures.height + TabBarMeasures.bottomGap + 16.dp +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    // The Spaces, beside the tabs; folded whenever the bar goes.
+    val spacesBar = rememberSpacesBarState()
+    LaunchedEffect(showsBar) { if (!showsBar) spacesBar.fold() }
 
     // The phone's Inbox is every account's, as the iPhone's is.
     LaunchedEffect(Unit) { model.setInboxMergesAccounts(true) }
@@ -157,6 +188,23 @@ fun MainTabs(model: AppModel, state: AppState) {
     LaunchedEffect(destination) {
         if (destination != null && !destination.isSearch() && !destination.isThread()) model.endRelatedSearch()
     }
+    // Another Space shown: a mailbox left open in the one before is not its own, so Mailboxes is
+    // back on its first page, in front or kept behind the Inbox (iOS: MainTabView). Before the
+    // accounts are read there is no Space to tell; one shown while the tabs were away counts.
+    // Before the notified thread below, whose Space is shown first.
+    var spaceSeen by rememberSaveable { mutableStateOf("") }
+    var spaceChanges by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(state.activeSpace, state.allAccounts.isEmpty()) {
+        if (state.allAccounts.isEmpty() || state.activeSpace == spaceSeen) return@LaunchedEffect
+        val isAnother = spaceSeen.isNotEmpty()
+        spaceSeen = state.activeSpace
+        if (isAnother) {
+            nav.emptyMailboxes()
+            // Who waits in the Space before is not this one's.
+            nav.popBackStack<GatekeeperRoute>(inclusive = true)
+            spaceChanges++
+        }
+    }
     // A tapped notification's thread opens in the Inbox, as a tap on its row does.
     LaunchedEffect(state.notifications.notifiedThread) {
         val notified = state.notifications.notifiedThread ?: return@LaunchedEffect
@@ -168,7 +216,7 @@ fun MainTabs(model: AppModel, state: AppState) {
 
     val hides = rememberHidesOnScroll(entry?.id)
     Box(Modifier.fillMaxSize().nestedScroll(hides)) {
-        NavHost(nav, startDestination = InboxTab) {
+        NavHost(nav, startDestination = InboxTab, modifier = Modifier.foldsSpaces(spacesBar)) {
             navigation<InboxTab>(startDestination = InboxRoute) {
                 composable<InboxRoute> {
                     InboxScreen(
@@ -185,8 +233,31 @@ fun MainTabs(model: AppModel, state: AppState) {
                         onMarkAllRead = { model.markAllRead(ListChoice.Inbox) },
                         onAddAccount = { model.addAccount(AddAccountStart.Providers) },
                         onSettings = { model.openSettings() },
+                        // At its top once another Space is shown, also when it was changed on Mailboxes.
+                        list = key(spaceChanges) { rememberLazyListState() },
                         swipes = swipes,
+                        onGatekeeper = { nav.navigate(GatekeeperRoute(it)) },
                     )
+                }
+                composable<GatekeeperRoute> { back ->
+                    val listed = back.toRoute<GatekeeperRoute>().accountId
+                    GatekeeperScreen(
+                        model, state, listed, bottomInset,
+                        onOpen = { nav.navigate(GatekeeperThreadRoute(it.accountId, it.threadId, listed)) },
+                        onBack = { nav.popBackStack<GatekeeperRoute>(inclusive = true) },
+                    )
+                }
+                composable<GatekeeperThreadRoute> { back ->
+                    val route = back.toRoute<GatekeeperThreadRoute>()
+                    ThreadScreen(
+                        model, state, ThreadKey(route.accountId, route.threadId),
+                        // Answered: back to the others, or to the inbox after the last.
+                        onAnswer = { accept ->
+                            model.answerSender(ThreadKey(route.accountId, route.threadId), accept)
+                            if (model.state.value.waiting(route.listed).isEmpty()) nav.popBackStack<GatekeeperRoute>(inclusive = true)
+                            else nav.popBackStack<GatekeeperRoute>(inclusive = false)
+                        },
+                    ) { nav.popBackStack(route, inclusive = true) }
                 }
                 composable<InboxThreadRoute> { back ->
                     val route = back.toRoute<InboxThreadRoute>()
@@ -200,7 +271,7 @@ fun MainTabs(model: AppModel, state: AppState) {
                     )
                 }
                 composable<InboxSearchRoute> {
-                    SearchScreen(model, state, onOpen = { nav.navigate(InboxThreadRoute(it.accountId, it.threadId)) }, onBack = { nav.popBackStack() })
+                    SearchScreen(model, state, everyAccount = state.isInboxMerged, onOpen = { nav.navigate(InboxThreadRoute(it.accountId, it.threadId)) }, onBack = { nav.popBackStack() })
                 }
             }
             navigation<MailboxesTab>(startDestination = MailboxesRoute) {
@@ -220,12 +291,13 @@ fun MainTabs(model: AppModel, state: AppState) {
                                 model.selectAccount(id)
                             },
                             open = { key -> nav.navigate(MailboxRoute(key.accountId, key.mailbox.routeId)) },
+                            openScheduled = { nav.navigate(ScheduledRoute(it)) },
+                            openTemplates = { nav.navigate(TemplatesRoute) },
                             moveAccount = { from, to -> model.moveListedAccount(from, to) },
                             setAppearance = { model.setAppearance(it) },
                             addAccount = { model.addAccount(AddAccountStart.Providers) },
                             settings = { model.openSettings() },
                             editLabels = { edit, done -> LabelEditing(model, state, edit, done) },
-                            spaceSwitcher = { modifier -> SpaceSwitcherHost(model, state, modifier) },
                             switchSpaceBy = { model.switchSpaceBy(it) },
                             moveHere = { id -> state.shownSpace?.let { model.setAccountSpace(id, it.id) } },
                         ),
@@ -256,7 +328,41 @@ fun MainTabs(model: AppModel, state: AppState) {
                         editLabels = { edit, done -> LabelEditing(model, state, edit, done) },
                         emptyBin = { emptying, done -> EmptyBinDialogs(model, state, emptying, done) },
                         swipes = swipes,
+                        onGatekeeper = { nav.navigate(MailboxesGatekeeperRoute(it)) },
                     )
+                }
+                composable<MailboxesGatekeeperRoute> { back ->
+                    val listed = back.toRoute<MailboxesGatekeeperRoute>().accountId
+                    GatekeeperScreen(
+                        model, state, listed, bottomInset,
+                        onOpen = { nav.navigate(MailboxesGatekeeperThreadRoute(it.accountId, it.threadId, listed)) },
+                        onBack = { nav.popBackStack<MailboxesGatekeeperRoute>(inclusive = true) },
+                    )
+                }
+                composable<MailboxesGatekeeperThreadRoute> { back ->
+                    val route = back.toRoute<MailboxesGatekeeperThreadRoute>()
+                    ThreadScreen(
+                        model, state, ThreadKey(route.accountId, route.threadId),
+                        // Answered: back to the others, or to the inbox after the last.
+                        onAnswer = { accept ->
+                            model.answerSender(ThreadKey(route.accountId, route.threadId), accept)
+                            if (model.state.value.waiting(route.listed).isEmpty()) nav.popBackStack<MailboxesGatekeeperRoute>(inclusive = true)
+                            else nav.popBackStack<MailboxesGatekeeperRoute>(inclusive = false)
+                        },
+                    ) { nav.popBackStack(route, inclusive = true) }
+                }
+                composable<ScheduledRoute> { back ->
+                    ScheduledScreen(
+                        model = model,
+                        state = state,
+                        accountId = back.toRoute<ScheduledRoute>().accountId,
+                        bottomInset = bottomInset,
+                        onSearch = { nav.navigate(MailboxesSearchRoute) },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable<TemplatesRoute> {
+                    TemplatesScreen(model, state, bottomInset) { nav.popBackStack<TemplatesRoute>(inclusive = true) }
                 }
                 composable<MailboxThreadRoute> { back ->
                     val route = back.toRoute<MailboxThreadRoute>()
@@ -270,7 +376,7 @@ fun MainTabs(model: AppModel, state: AppState) {
                     )
                 }
                 composable<MailboxesSearchRoute> {
-                    SearchScreen(model, state, onOpen = { nav.navigate(MailboxThreadRoute(it.accountId, it.threadId)) }, onBack = { nav.popBackStack() })
+                    SearchScreen(model, state, everyAccount = state.showsEveryAccount, onOpen = { nav.navigate(MailboxThreadRoute(it.accountId, it.threadId)) }, onBack = { nav.popBackStack() })
                 }
             }
         }
@@ -281,14 +387,32 @@ fun MainTabs(model: AppModel, state: AppState) {
             enter = slideInVertically(spring(dampingRatio = 1f, stiffness = 400f)) { it * 2 } + fadeIn(tween(250)),
             exit = slideOutVertically(tween(350)) { it * 2 } + fadeOut(tween(250)),
         ) {
-            TabBar(
-                items = AppTab.entries.map { TabBarItem(it.icon, stringResource(it.title)) },
-                selected = tab.ordinal,
-                onSelect = { index -> select(nav, AppTab.entries[index], tab, reselections) },
-                composeLabel = stringResource(R.string.compose),
-                onCompose = { model.startCompose() },
-                modifier = Modifier.navigationBarsPadding().padding(bottom = TabBarMeasures.bottomGap),
-            )
+            val tabs = AppTab.entries.map { TabBarItem(it.icon, stringResource(it.title)) }
+            val onSelect: (Int) -> Unit = { index -> select(nav, AppTab.entries[index], tab, reselections) }
+            val place = Modifier.navigationBarsPadding().padding(bottom = TabBarMeasures.bottomGap)
+            // Without Spaces (the first is made in Settings) the bar is the tabs and Compose alone.
+            if (state.spaces.isEmpty()) {
+                TabBar(
+                    items = tabs,
+                    selected = tab.ordinal,
+                    onSelect = onSelect,
+                    composeLabel = stringResource(R.string.compose),
+                    onCompose = { model.startCompose() },
+                    modifier = place,
+                )
+            } else {
+                SpacesBar(
+                    model = model,
+                    state = state,
+                    bar = spacesBar,
+                    tabs = tabs,
+                    selectedTab = tab.ordinal,
+                    onSelectTab = onSelect,
+                    compose = TabBarItem(NimbraIcon.Compose, stringResource(R.string.compose)),
+                    onCompose = { model.startCompose() },
+                    modifier = place,
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -349,11 +473,21 @@ private fun select(nav: NavHostController, chosen: AppTab, open: AppTab, reselec
     }
 }
 
+/** Mailboxes back on its first page, whichever tab is open: the Inbox's own stack stays as it is. */
+private fun NavHostController.emptyMailboxes() {
+    if (currentDestination?.hierarchy?.any { it.hasRoute(MailboxesTab::class) } == true) {
+        popBackStack(MailboxesRoute, inclusive = false)
+    } else {
+        clearBackStack(MailboxesTab)
+    }
+}
+
 /** The toast's gap above the tab bar (or the screen's foot), as iOS floats it. */
 private val ToastGap = 21.dp
 
 /** A thread, whose action bar takes the tab bar's place. */
-private fun NavDestination.isThread(): Boolean = hasRoute(InboxThreadRoute::class) || hasRoute(MailboxThreadRoute::class)
+private fun NavDestination.isThread(): Boolean = hasRoute(InboxThreadRoute::class) || hasRoute(MailboxThreadRoute::class) ||
+        hasRoute(GatekeeperThreadRoute::class) || hasRoute(MailboxesGatekeeperThreadRoute::class)
 
 /** The mailbox's list, when this is its page. */
 private fun NavBackStackEntry.mailboxList(): ListChoice? {
@@ -367,8 +501,7 @@ private fun NavDestination.isSearch(): Boolean = hasRoute(InboxSearchRoute::clas
 
 /** A thread or Search: the tab bar slides away under them. */
 private fun NavDestination.coversTabBar(): Boolean =
-    hasRoute(InboxThreadRoute::class) || hasRoute(MailboxThreadRoute::class) ||
-        hasRoute(InboxSearchRoute::class) || hasRoute(MailboxesSearchRoute::class)
+    isThread() || isSearch()
 
 /** The account a listed row is in: its own in a merged list, else the listing's. */
 private fun ThreadRow.accountOf(key: ListingKey?): String = accountId ?: key?.accountId.orEmpty()

@@ -132,4 +132,15 @@
         <item quantity="other">%1$s, %2$s og %3$d andre</item>
     </plurals>
     <string name="shows_hidden_messages">Viser de skjulte beskeder</string>
+    <string name="full_link">Hele linket</string>
+    <string name="event_all_day">Hele dagen</string>
+    <string name="copy_nimbra_link">Kopiér Nimbra-link</string>
+    <string name="link_copied">Link kopieret</string>
+    <string name="link_not_found">Nimbra kunne ikke finde den e-mail i dine konti.</string>
+    <string name="link_not_understood">Nimbra kan ikke åbne det link.</string>
+    <string name="more_files">+%1$s mere</string>
+    <plurals name="more_files_label">
+        <item quantity="one">Vis %d vedhæftet fil mere</item>
+        <item quantity="other">Vis %d vedhæftede filer mere</item>
+    </plurals>
 </resources>

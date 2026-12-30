@@ -68,6 +68,7 @@
     <string name="quit_before_keeping">%1$s iba a enviarse más tarde, y Nimbra se cerró antes de guardarlo.</string>
     <string name="it_is_in_drafts">Está en Borradores.</string>
     <string name="it_is_kept_here">Se guarda en este teléfono.</string>
+    <string name="draft_held_offline">No tienes conexión. Tu borrador se guarda en este teléfono y pasará a Borradores cuando vuelvas a estar en línea.</string>
     <string name="back_online_may_be_sent">Conexión restablecida. Puede que %1$s ya se haya enviado: revisa Enviados.</string>
     <string name="back_online_not_sent">Conexión restablecida. No se pudo enviar %1$s.</string>
     <plurals name="back_online_sent">
@@ -88,6 +89,23 @@
         <item quantity="other">Puede que %d mensajes programados ya se hayan enviado: revisa Enviados antes de volver a enviarlos. Están en Borradores.</item>
     </plurals>
     <string name="scheduled_for">Programado para %1$s.</string>
+    <string name="scheduled_draft_opened">Este mensaje está programado para el %1$s. Tus cambios mantienen esa hora; Enviar lo envía ahora.</string>
+    <string name="rescheduled_for">Reprogramado para el %1$s.</string>
+    <string name="schedule_cancelled">Programación cancelada. Está en Borradores.</string>
+    <string name="no_longer_scheduled">Ya no está programado.</string>
+    <string name="being_sent_now">Se está enviando ahora.</string>
+    <string name="scheduled_gone">%1$s ya no está en Borradores: mira en Enviados si salió.</string>
+    <string name="not_sent_stays_scheduled">%1$s no se envió. Sigue programado y se volverá a intentar a su hora.</string>
+    <string name="not_scheduled_as_it_is">Tal como está ahora, no está programado.</string>
+    <string name="schedule_not_cancelled">No se pudo cancelar la programación.</string>
+    <string name="schedule_not_saved">No se pudo guardar la programación.</string>
+    <string name="not_scheduled">%1$s no se programó. Está en Borradores.</string>
+    <string name="scheduled_to">Para: %1$s</string>
+    <string name="scheduled_to_nobody">Para: (sin destinatarios)</string>
+    <string name="scheduled_to_unknown">Para: …</string>
+    <string name="send_now">Enviar ahora</string>
+    <string name="change_time">Cambiar hora</string>
+    <string name="cancel_schedule">Cancelar programación</string>
     <string name="draft_gone">Ese borrador ya no está en Gmail.</string>
     <string name="finish_writing_first">Termina o cierra lo que estás escribiendo y vuelve a tocar Cancelar suscripción.</string>
     <string name="a_message">Un mensaje</string>
@@ -112,4 +130,8 @@
     <string name="reset_to_saved_signature">Restablecer la firma guardada</string>
     <string name="draft_deleted_elsewhere">Este borrador se eliminó desde otro dispositivo. Sigue escribiendo para guardarlo como un borrador nuevo.</string>
     <string name="draft_sent_elsewhere">Este mensaje ya se envió desde otro dispositivo. Sigue escribiendo para guardar tus cambios como un borrador nuevo.</string>
+    <string name="protection_not_for_address">La clave o el certificado de este teléfono no es para %1$s, así que el mensaje no se envió.</string>
+    <string name="held_send_title">No se ha enviado un mensaje programado</string>
+    <string name="held_send_body">Abre Nimbra para ver por qué.</string>
+    <string name="held_send_unreadable">Nimbra no puede leer su borrador en este teléfono.</string>
 </resources>

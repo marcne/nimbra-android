@@ -1,8 +1,6 @@
 package com.riangle.nimbra.model
 
 import com.riangle.nimbra.core.Account
-import com.riangle.nimbra.core.Mailbox
-import com.riangle.nimbra.core.SplitCategory
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -33,18 +31,6 @@ val Account.domain: String get() = email.substringAfterLast('@')
 val Account.ownerName: String
     get() = email.substringBefore('@').split('.', '-', '_').filter { it.isNotEmpty() }
         .joinToString(" ") { word -> word.lowercase().replaceFirstChar { it.titlecase() } }
-
-/** Gmail's label for the category, whose unread count the chip shows. */
-val SplitCategory.labelId: String
-    get() = when (this) {
-        SplitCategory.PRIMARY -> "CATEGORY_PERSONAL"
-        SplitCategory.UPDATES -> "CATEGORY_UPDATES"
-        SplitCategory.PROMOTIONS -> "CATEGORY_PROMOTIONS"
-        SplitCategory.SOCIAL -> "CATEGORY_SOCIAL"
-    }
-
-/** The inbox, or one of its categories. */
-fun inboxMailbox(split: SplitCategory?): Mailbox = split?.let { Mailbox.Split(it) } ?: Mailbox.Inbox
 
 /** How a date reads in the app's lists and threads, as the iOS app's `MailDate`. */
 object MailDate {

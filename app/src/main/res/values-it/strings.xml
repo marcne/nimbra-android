@@ -9,10 +9,6 @@
     <string name="use_another_address">Usa un altro indirizzo</string>
     <string name="private_by_default">Privato per impostazione predefinita. Niente pubblicità, niente tracciamento.</string>
     <string name="inbox">Posta in arrivo</string>
-    <string name="split_primary">Principale</string>
-    <string name="split_updates">Aggiornamenti</string>
-    <string name="split_promotions">Promozioni</string>
-    <string name="split_social">Social</string>
     <string name="yesterday">Ieri</string>
     <string name="unread">Da leggere</string>
     <string name="unknown_sender">Mittente sconosciuto</string>
@@ -37,4 +33,6 @@
     <string name="sign_in_microsoft_not_set_up">L’accesso con Microsoft non è configurato in questa build di Nimbra.</string>
     <string name="sign_in_page_failed">Impossibile aprire la pagina di accesso. Riprova.</string>
     <string name="still_opening">Nimbra si sta ancora aprendo. Riprova.</string>
+    <!-- The quiet notification Android shows while a push wakes Nimbra to check (Android 10 and 11). -->
+    <string name="push_checking">Controllo della posta…</string>
 </resources>

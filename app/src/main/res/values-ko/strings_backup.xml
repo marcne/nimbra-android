@@ -22,7 +22,22 @@
     <string name="backup_missing_one_footnote">%1$s 주소가 이 휴대전화에 없습니다. 서명을 복원하려면 주소를 추가한 다음 다시 가져오십시오.</string>
     <string name="backup_missing_many_footnote">%1$s 주소가 이 휴대전화에 없습니다. 서명을 복원하려면 주소를 추가한 다음 다시 가져오십시오.</string>
     <string name="backup_replace">대치</string>
+    <plurals name="backup_replace_templates">
+        <item quantity="other">지금의 템플릿에 템플릿 %1$d개를 추가합니다.</item>
+    </plurals>
+    <plurals name="backup_templates_skipped">
+        <item quantity="other">템플릿 %1$d개를 추가할 수 없습니다.</item>
+    </plurals>
     <plurals name="backup_replace_spaces">
         <item quantity="other">파일의 스페이스 %1$d개가 지금의 스페이스를 대체합니다.</item>
+    </plurals>
+    <plurals name="backup_replace_filters">
+        <item quantity="other">지금의 필터에 필터 %1$d개를 추가합니다.</item>
+    </plurals>
+    <plurals name="backup_replace_filters_trash">
+        <item quantity="other">그중 %1$d개는 메일을 휴지통으로 이동합니다.</item>
+    </plurals>
+    <plurals name="backup_filters_skipped">
+        <item quantity="other">필터 %1$d개를 추가할 수 없습니다.</item>
     </plurals>
 </resources>

@@ -3,8 +3,13 @@ package com.riangle.nimbra.engine
 import androidx.annotation.StringRes
 import com.riangle.nimbra.R
 import com.riangle.nimbra.core.AppPasswordProvider
+import com.riangle.nimbra.core.KeyImportProblem
 import com.riangle.nimbra.core.NimbraException
+import com.riangle.nimbra.core.ProtectionProblem
+import com.riangle.nimbra.core.SecurityScheme
+import com.riangle.nimbra.core.TemplateException
 import com.riangle.nimbra.model.Words
+import com.riangle.nimbra.model.templateRefusal
 
 /**
  * What went wrong, in the states the app shows, as the iOS app's `MailError`: the engine's
@@ -80,6 +85,15 @@ sealed class MailError : Exception() {
      */
     data class CertificateName(val incoming: Boolean, val host: String, val names: List<String>, val suggested: String?) : MailError()
 
+    /**
+     * The message asks to be signed or encrypted and cannot be ([problem]: a recipient without a
+     * key, an account without one). Nothing was sent or saved.
+     */
+    data class Protection(val problem: ProtectionProblem) : MailError()
+
+    /** A key or certificate file that cannot be used, and why. Nothing was kept. */
+    data class KeyImport(val problem: KeyImportProblem) : MailError()
+
     /** The alert's title. */
     @get:StringRes
     val title: Int
@@ -107,6 +121,8 @@ sealed class MailError : Exception() {
             Unsupported -> Words.Resource(R.string.error_unsupported)
             UnknownDevice, DeviceRejected -> Words.Resource(R.string.error_failed)
             is CertificateName -> certificateMessage(incoming, host, names, suggested)
+            is Protection -> protectionMessage(problem)
+            is KeyImport -> keyImportMessage(problem, SecurityScheme.OPEN_PGP)
             is NotConfigured -> when (provider) {
                 OAuthProvider.Google -> Words.Resource(R.string.sign_in_google_not_set_up)
                 OAuthProvider.Microsoft -> Words.Resource(R.string.sign_in_microsoft_not_set_up)
@@ -121,6 +137,7 @@ sealed class MailError : Exception() {
         /** Maps what an engine call threw. Engine messages never carry a secret. */
         fun from(error: Throwable): MailError = when (error) {
             is MailError -> error
+            is TemplateException -> templateRefusal(error)
             is NimbraException.SignedOut -> SignedOut(error.accountId)
             is NimbraException.NeedsAppPassword -> NeedsAppPassword(error.accountId, error.provider)
             is NimbraException.Offline -> Offline
@@ -136,8 +153,45 @@ sealed class MailError : Exception() {
             is NimbraException.UnknownDevice -> UnknownDevice
             is NimbraException.DeviceRejected -> DeviceRejected
             is NimbraException.CertificateName -> CertificateName(error.incoming, error.host, error.names, error.suggested)
+            is NimbraException.Protection -> Protection(error.problem)
+            is NimbraException.KeyImport -> KeyImport(error.problem)
             else -> Worded(R.string.error_failed)
         }
+
+        /** Why a message cannot be signed or encrypted as it asks, with who it is about and what to do. */
+        fun protectionMessage(problem: ProtectionProblem): Words = when (problem) {
+            is ProtectionProblem.MissingKeys -> Words.Counted(
+                if (problem.scheme == SecurityScheme.OPEN_PGP) R.plurals.openpgp_missing_keys else R.plurals.smime_missing_certificates,
+                problem.addresses,
+            )
+            is ProtectionProblem.NoKey ->
+                Words.Resource(if (problem.scheme == SecurityScheme.OPEN_PGP) R.string.openpgp_no_key else R.string.smime_no_certificate)
+            is ProtectionProblem.NotForAddress -> Words.Resource(R.string.protection_not_for_address, listOf(problem.address))
+            is ProtectionProblem.Expired ->
+                Words.Resource(if (problem.scheme == SecurityScheme.OPEN_PGP) R.string.key_unusable else R.string.certificate_expired)
+        }
+
+        /** Why a key or certificate file was not taken, as the Mac says it. */
+        fun keyImportMessage(problem: KeyImportProblem, scheme: SecurityScheme): Words = Words.Resource(
+            when (scheme) {
+                SecurityScheme.OPEN_PGP -> when (problem) {
+                    KeyImportProblem.NEEDS_PASSPHRASE -> R.string.passphrase_footnote
+                    KeyImportProblem.WRONG_PASSPHRASE -> R.string.key_wrong_passphrase
+                    KeyImportProblem.UNREADABLE -> R.string.key_unreadable
+                    KeyImportProblem.NO_SECRET_KEY -> R.string.key_no_secret
+                    KeyImportProblem.NOT_FOR_ADDRESS -> R.string.key_not_for_address
+                    KeyImportProblem.UNUSABLE, KeyImportProblem.NOT_FOR_MAIL, KeyImportProblem.EXPIRED -> R.string.key_unusable
+                }
+                SecurityScheme.SMIME -> when (problem) {
+                    KeyImportProblem.NEEDS_PASSPHRASE, KeyImportProblem.WRONG_PASSPHRASE -> R.string.certificate_wrong_password
+                    KeyImportProblem.UNREADABLE -> R.string.certificate_unreadable
+                    KeyImportProblem.NO_SECRET_KEY -> R.string.certificate_no_key
+                    KeyImportProblem.NOT_FOR_ADDRESS -> R.string.certificate_not_for_address
+                    KeyImportProblem.UNUSABLE, KeyImportProblem.NOT_FOR_MAIL -> R.string.certificate_not_for_mail
+                    KeyImportProblem.EXPIRED -> R.string.certificate_expired
+                }
+            },
+        )
 
         /**
          * A certificate for other names, as the Mac says it: with a name to use, the offer

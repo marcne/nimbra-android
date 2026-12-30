@@ -1,13 +1,12 @@
 package com.riangle.nimbra.features.thread
 
-import com.riangle.nimbra.model.labelColor
-import com.riangle.nimbra.design.engineColor
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.provider.CalendarContract
 import android.net.Uri
+import android.provider.CalendarContract
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,13 +23,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,15 +38,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -56,18 +57,21 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.riangle.nimbra.BuildConfig
 import com.riangle.nimbra.R
-import com.riangle.nimbra.design.ShortScreen
-import com.riangle.nimbra.design.rememberHidesOnScroll
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.riangle.nimbra.app.SealedAttachments
+import com.riangle.nimbra.design.ShortScreen
+import com.riangle.nimbra.design.rememberHidesOnScroll
 import com.riangle.nimbra.core.AttachmentInfo
+import com.riangle.nimbra.core.Authenticity
 import com.riangle.nimbra.core.MailMessage
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.MessageBin
+import com.riangle.nimbra.core.MessageSecurity
 import com.riangle.nimbra.core.Unsubscribe
 import com.riangle.nimbra.design.BarAction
 import com.riangle.nimbra.design.FloatingChrome
@@ -78,75 +82,96 @@ import com.riangle.nimbra.design.LoadingLines
 import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
-import com.riangle.nimbra.design.text
 import com.riangle.nimbra.design.TabBarMeasures
 import com.riangle.nimbra.design.ThreadActionBar
 import com.riangle.nimbra.design.ThreadActionBarMeasures
+import com.riangle.nimbra.design.engineColor
+import com.riangle.nimbra.design.text
+import com.riangle.nimbra.engine.MailError
+import com.riangle.nimbra.features.gatekeeper.GatekeeperQuestion
+import com.riangle.nimbra.features.labels.LabelsSheet
+import com.riangle.nimbra.features.mailboxes.SenderCategoryDialog
+import com.riangle.nimbra.features.mailboxes.icon
+import com.riangle.nimbra.features.mailboxes.title
 import com.riangle.nimbra.features.snooze.SnoozeSheet
 import com.riangle.nimbra.features.thread.web.MailNavigation
 import com.riangle.nimbra.model.Answer
 import com.riangle.nimbra.model.AppModel
 import com.riangle.nimbra.model.AppState
+import com.riangle.nimbra.model.filterSource
+import com.riangle.nimbra.model.newFilterLike
+import com.riangle.nimbra.model.CalendarInvite
 import com.riangle.nimbra.model.DeleteOutcome
+import com.riangle.nimbra.model.HandedFile
+import com.riangle.nimbra.model.KEY_FILE_LIMIT
+import com.riangle.nimbra.model.LabelRequest
 import com.riangle.nimbra.model.OpenedThread
+import com.riangle.nimbra.model.RelatedMail
 import com.riangle.nimbra.model.SenderWords
+import com.riangle.nimbra.model.SettingsOpening
 import com.riangle.nimbra.model.ThreadKey
+import com.riangle.nimbra.model.addAttachedKey
 import com.riangle.nimbra.model.allowImages
 import com.riangle.nimbra.model.alwaysLoadChoices
 import com.riangle.nimbra.model.alwaysLoadImages
-import com.riangle.nimbra.model.flipReaderImages
-import com.riangle.nimbra.model.readerImagesShown
-import com.riangle.nimbra.model.readerLoadsImages
 import com.riangle.nimbra.model.attachmentFile
+import com.riangle.nimbra.model.avatarColorAddress
 import com.riangle.nimbra.model.bin
+import com.riangle.nimbra.model.blockSenderOf
+import com.riangle.nimbra.model.canReportSpam
+import com.riangle.nimbra.model.canSnooze
 import com.riangle.nimbra.model.deleteForever
+import com.riangle.nimbra.model.findRelated
+import com.riangle.nimbra.model.flipReaderImages
 import com.riangle.nimbra.model.functions
 import com.riangle.nimbra.model.gmailUrl
+import com.riangle.nimbra.model.grantFullAccessThenDelete
+import com.riangle.nimbra.model.hasLabels
 import com.riangle.nimbra.model.id
+import com.riangle.nimbra.model.isBlocked
 import com.riangle.nimbra.model.isInDrafts
+import com.riangle.nimbra.model.isNimbraLink
 import com.riangle.nimbra.model.isOwnAddress
 import com.riangle.nimbra.model.keepUnread
-import com.riangle.nimbra.model.LabelRequest
-import com.riangle.nimbra.model.hasLabels
-import com.riangle.nimbra.model.isBlocked
-import com.riangle.nimbra.model.blockSenderOf
-import com.riangle.nimbra.model.unblockSenderOf
-import com.riangle.nimbra.features.labels.LabelsSheet
+import com.riangle.nimbra.model.labelColor
 import com.riangle.nimbra.model.labelNames
+import com.riangle.nimbra.model.loadCategories
+import com.riangle.nimbra.model.loadKeys
 import com.riangle.nimbra.model.loadMessages
 import com.riangle.nimbra.model.loadsImages
 import com.riangle.nimbra.model.markDoneFromThread
+import com.riangle.nimbra.model.messageLink
 import com.riangle.nimbra.model.moveToInbox
-import com.riangle.nimbra.model.RelatedMail
-import com.riangle.nimbra.model.canReportSpam
-import com.riangle.nimbra.model.findRelated
-import com.riangle.nimbra.model.reportSpam
-import com.riangle.nimbra.model.replyAllReachesOthers
-import com.riangle.nimbra.features.mailboxes.icon
-import com.riangle.nimbra.features.mailboxes.title
-import com.riangle.nimbra.model.grantFullAccessThenDelete
-import com.riangle.nimbra.model.showAlert
-import com.riangle.nimbra.engine.MailError
 import com.riangle.nimbra.model.open
 import com.riangle.nimbra.model.openMailto
+import com.riangle.nimbra.model.openMessageLink
+import com.riangle.nimbra.model.openSettings
 import com.riangle.nimbra.model.outsideInbox
 import com.riangle.nimbra.model.ownAddresses
+import com.riangle.nimbra.model.ownAddressesByAccount
+import com.riangle.nimbra.model.readerImagesShown
+import com.riangle.nimbra.model.readerLoadsImages
 import com.riangle.nimbra.model.remoteImage
 import com.riangle.nimbra.model.removeAttachmentFiles
-import com.riangle.nimbra.model.showsOriginal
+import com.riangle.nimbra.model.replyAllReachesOthers
+import com.riangle.nimbra.model.reportSpam
+import com.riangle.nimbra.model.showAlert
 import com.riangle.nimbra.model.shownFrom
 import com.riangle.nimbra.model.shownSubject
+import com.riangle.nimbra.model.showsOriginal
 import com.riangle.nimbra.model.snooze
+import com.riangle.nimbra.model.sortsSender
 import com.riangle.nimbra.model.startAnswer
 import com.riangle.nimbra.model.startUnsubscribe
 import com.riangle.nimbra.model.switchView
 import com.riangle.nimbra.model.toggleStar
 import com.riangle.nimbra.model.trash
-import java.io.File
+import com.riangle.nimbra.model.unblockSenderOf
+import com.riangle.nimbra.model.waitingName
+import com.riangle.nimbra.model.waitingRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.riangle.nimbra.model.CalendarInvite
 
 /**
  * 03 · Thread: the subject beside Back in the header with Star and More, then the labels, who
@@ -154,6 +179,9 @@ import com.riangle.nimbra.model.CalendarInvite
  * floating glass bar. Opening it reads its messages and marks it read as Preferences say; links
  * show their address before they leave the app. Done, trashed or snoozed from here, it closes
  * ([onGone], else [onBack]). (iOS: ThreadView.)
+ *
+ * Opened from Gatekeeper, [onAnswer] takes the answer about its sender: the question is above the
+ * subject for as long as they wait, and Block sender is that Block.
  *
  * On a foldable, [leading] takes Back's place (the button that hides the list). Beside the
  * list on a tablet, [column] is its top bar instead (iOS: ThreadColumn's toolbar), the subject
@@ -170,19 +198,27 @@ fun ThreadScreen(
     column: ThreadColumnBar? = null,
     snoozing: MutableState<Boolean> = remember { mutableStateOf(false) },
     onGone: (() -> Unit)? = null,
+    onAnswer: ((accept: Boolean) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val colors = NimbraTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val row = state.thread(key)
+    // Who waits for an answer, while they do.
+    val asked = if (onAnswer != null) state.waitingRow(key) else null
+    val subjectLeads = column != null || onAnswer != null
     val opened = state.opened[key]
     val untitled = stringResource(R.string.untitled)
     val subject = shownSubject(row?.subject.orEmpty(), untitled)
     var wasShown by remember { mutableStateOf(false) }
     var left by remember { mutableStateOf(false) }
     val layout = LocalThreadLayout.current
-    var link by remember { mutableStateOf<String?>(null) }
+    // A tapped web link, waiting for the person to open it, and its whole address.
+    var link by remember { mutableStateOf<LinkConfirmation?>(null) }
+    var fullLink by remember { mutableStateOf<String?>(null) }
+    val accessibility = LocalDensity.current.fontScale >= ACCESSIBILITY_FONT_SCALE
+    val availableHeight = LocalConfiguration.current.screenHeightDp.toFloat()
     var unsubscribePage by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var needsAccess by remember { mutableStateOf(false) }
@@ -196,6 +232,10 @@ fun ThreadScreen(
     var revealedMiddle by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(setOf<String>()) }
     var labelling by remember { mutableStateOf<LabelRequest?>(null) }
+    var sortingSender by remember { mutableStateOf(false) }
+    LaunchedEffect(key.accountId) { if (key.accountId !in state.categories) model.loadCategories(key.accountId) }
+    // A calendar invitation's event, shown before it goes to the calendar app.
+    var adding by remember { mutableStateOf<PendingInvite?>(null) }
 
     LaunchedEffect(key) { model.open(key) }
     // Opens on what is new, once: reading it does not fold it again.
@@ -217,10 +257,19 @@ fun ThreadScreen(
     }
 
     fun follow(url: String) {
+        if (isNimbraLink(url)) {
+            model.openMessageLink(url)
+            return
+        }
         if (!MailNavigation.leavesApp(url)) return
-        if (url.startsWith("mailto:", ignoreCase = true)) model.openMailto(url) else link = url
+        if (url.startsWith("mailto:", ignoreCase = true)) {
+            model.openMailto(url)
+            return
+        }
+        val confirmation = LinkConfirmation(url, accessibility, availableHeight)
+        if (confirmation.opensFullLinkDirectly) fullLink = url else link = confirmation
     }
-    fun file(attachment: AttachmentInfo, use: (File) -> Unit) {
+    fun file(attachment: AttachmentInfo, use: (HandedFile) -> Unit) {
         if (attachment.attachmentId in downloading) return
         downloading = downloading + attachment.attachmentId
         scope.launch {
@@ -247,6 +296,8 @@ fun ThreadScreen(
                     trash = { scope.launch { model.trash(key) } },
                     reportSpam = { scope.launch { model.reportSpam(key) } },
                     label = { labelling = LabelRequest(key, it) },
+                    sortSender = { sortingSender = true },
+                    blockSender = { if (asked != null && onAnswer != null) onAnswer(false) else model.blockSenderOf(key) },
                 )
             }
             if (column != null) {
@@ -254,7 +305,7 @@ fun ThreadScreen(
                     bar = column,
                     actions = listOf(
                         BarAction(NimbraIcon.Done, stringResource(R.string.done)) { scope.launch { model.markDoneFromThread(key) } },
-                        BarAction(NimbraIcon.Clock, stringResource(R.string.snooze)) { snoozing.value = true },
+                        BarAction(NimbraIcon.Clock, stringResource(R.string.snooze)) { snoozing.value = true }.takeIf { state.canSnooze(key) },
                         BarAction(NimbraIcon.Reply, stringResource(R.string.reply)) { model.startAnswer(Answer.Reply, key) },
                         // Only once the latest message shows there is someone else to answer;
                         // More has it otherwise.
@@ -267,7 +318,7 @@ fun ThreadScreen(
                     more = more,
                 )
             } else Header(
-                subject = if (row != null) subject else "",
+                subject = if (row != null && !subjectLeads) subject else "",
                 starred = row?.starred == true,
                 onBack = onBack,
                 leading = leading,
@@ -296,8 +347,9 @@ fun ThreadScreen(
                 verticalArrangement = Arrangement.spacedBy(if (ShortScreen.on) 8.dp else ThreadLayout.spacing),
             ) {
                 if (row == null) return@Column
-                // Beside the list, the subject leads the page (iOS: SubjectTitle).
-                if (column != null) {
+                if (asked != null && onAnswer != null) GatekeeperQuestion(asked.waitingName, onAnswer)
+                // Beside the list, or under Gatekeeper's question, the subject leads the page (iOS: SubjectTitle).
+                if (subjectLeads) {
                     Text(subject, style = NimbraTextStyle.Subject.style, color = colors.textPrimary, modifier = Modifier.semantics { heading() })
                 }
                 val labels = state.labelNames(row, key.accountId)
@@ -324,13 +376,14 @@ fun ThreadScreen(
                     follow = ::follow,
                     openFile = { attachment -> file(attachment) { openFile(context, it, attachment.mime) } },
                     shareFile = { attachment -> file(attachment) { shareFile(context, it, attachment.mime) } },
-                    // A calendar invitation: the calendar app's new event, filled from it; a file
-                    // with no event in it opens as any other.
+                    // A calendar invitation: its event in Add to Calendar first, then the calendar
+                    // app's new event, filled from it; a file with no event in it opens as any other.
                     addToCalendar = { attachment ->
                         file(attachment) { written ->
                             scope.launch {
                                 val invite = withContext(Dispatchers.IO) { CalendarInvite.read(written) }
-                                if (invite == null || !addToCalendar(context, invite)) openFile(context, written, attachment.mime)
+                                if (invite == null) openFile(context, written, attachment.mime)
+                                else adding = PendingInvite(invite, written, attachment.mime)
                             }
                         }
                     },
@@ -346,11 +399,11 @@ fun ThreadScreen(
             ThreadActionBar(
                 actions = listOf(
                     BarAction(NimbraIcon.Done, stringResource(R.string.done)) { scope.launch { model.markDoneFromThread(key) } },
-                    BarAction(NimbraIcon.Clock, stringResource(R.string.snooze)) { snoozing.value = true },
+                    BarAction(NimbraIcon.Clock, stringResource(R.string.snooze)) { snoozing.value = true }.takeIf { state.canSnooze(key) },
                     BarAction(NimbraIcon.Trash, stringResource(if (inTrash) R.string.delete_forever else R.string.move_to_trash), ::trashOrDelete),
                     BarAction(NimbraIcon.Reply, stringResource(R.string.reply)) { model.startAnswer(Answer.Reply, key) },
                     BarAction(NimbraIcon.Forward, stringResource(R.string.forward)) { model.startAnswer(Answer.Forward, key) },
-                ),
+                ).filterNotNull(),
                 modifier = Modifier
                     .navigationBarsPadding()
                     .padding(bottom = TabBarMeasures.bottomGap + (TabBarMeasures.height - ThreadActionBarMeasures.height) / 2),
@@ -364,7 +417,25 @@ fun ThreadScreen(
             scope.launch { model.snooze(key, untilMs, onlyIfNoReply) }
         }
     }
-    link?.let { url -> LinkDialog(url, open = { browse(context, url) }, copyLink = { copy(context, url) }, dismiss = { link = null }) }
+    link?.let { confirmation ->
+        LinkDialog(
+            confirmation,
+            open = { browse(context, confirmation.url) },
+            copyLink = { copy(context, confirmation.url) },
+            fullLink = { fullLink = confirmation.url },
+            dismiss = { link = null },
+        )
+    }
+    adding?.let { pending ->
+        AddToCalendarSheet(
+            pending.invite,
+            add = { if (!addToCalendar(context, pending.invite)) openFile(context, pending.file, pending.mime) },
+            onDismiss = { adding = null },
+        )
+    }
+    fullLink?.let { url ->
+        FullLinkSheet(url, open = { browse(context, url) }, copyLink = { copy(context, url) }, onDismiss = { fullLink = null })
+    }
     unsubscribePage?.let { url ->
         UnsubscribeDialog(MailNavigation.shownHost(url), open = { browse(context, url) }, dismiss = { unsubscribePage = null })
     }
@@ -374,6 +445,7 @@ fun ThreadScreen(
             dismiss = { deleting = false },
         )
     }
+    if (sortingSender) SenderCategoryDialog(model, key) { sortingSender = false }
     labelling?.let { request ->
         LabelsSheet(
             model = model,
@@ -445,6 +517,8 @@ private fun More(
     trash: () -> Unit,
     reportSpam: () -> Unit,
     label: (LabelRequest.Mode) -> Unit,
+    sortSender: () -> Unit,
+    blockSender: () -> Unit,
 ) {
     val colors = NimbraTheme.colors
     val scope = rememberCoroutineScope()
@@ -474,13 +548,15 @@ private fun More(
         item(R.string.label_action, NimbraIcon.Tag) { label(LabelRequest.Mode.Label) }
     }
     item(R.string.move_to, NimbraIcon.Folder) { label(LabelRequest.Mode.Move) }
+    if (state.sortsSender(key)) item(R.string.always_show_in, NimbraIcon.Inbox, run = sortSender)
+    if (state.filterSource(key) != null) item(R.string.filters_like_this, NimbraIcon.Sort) { model.newFilterLike(key) }
     val starred = state.thread(key)?.starred == true
     item(if (starred) R.string.remove_star else R.string.star, NimbraIcon.Star) { scope.launch { model.toggleStar(key) } }
     HorizontalDivider(color = colors.borderSubtle)
     if (state.isBlocked(key)) {
         item(R.string.unblock_sender, NimbraIcon.Ban) { model.unblockSenderOf(key) }
     } else {
-        item(R.string.block_sender, NimbraIcon.Ban, destructive = true) { model.blockSenderOf(key) }
+        item(R.string.block_sender, NimbraIcon.Ban, destructive = true, run = blockSender)
     }
     val latest = thread?.latest
     if (latest?.html != null) {
@@ -502,6 +578,8 @@ private fun More(
     HorizontalDivider(color = colors.borderSubtle)
     val outside = state.outsideInbox(key)
     if (outside != null) item(R.string.move_to_inbox, NimbraIcon.Inbox) { scope.launch { model.moveToInbox(key) } }
+    val context = LocalContext.current
+    item(R.string.copy_nimbra_link, NimbraIcon.Copy) { scope.launch { model.messageLink(key)?.let { copyLink(context, model, it) } } }
     state.gmailUrl(key)?.let { url -> item(R.string.open_in_gmail, NimbraIcon.Link) { openInBrowser(url) } }
     if (outside == Mailbox.Trash) {
         item(R.string.delete_forever, NimbraIcon.Trash, destructive = true, run = delete)
@@ -564,17 +642,58 @@ private fun Messages(
         unknownSender = stringResource(R.string.unknown_sender),
     )
     val functions = model.functions
-    val actions = remember(model, key) {
+    val context = LocalContext.current
+    var coloring by remember(key) { mutableStateOf<MailMessage?>(null) }
+    coloring?.let { message ->
+        AvatarColorSheet(
+            model, message, avatarColorAddress(
+                message.from.address, vouched = message.ownCopy || message.authenticity == Authenticity.PASS, own = state.ownAddressesByAccount,
+            ),
+        ) { coloring = null }
+    }
+    var explained by remember(key) { mutableStateOf<MessageSecurity?>(null) }
+    explained?.let { security -> SecuritySheet(model, security) { explained = null } }
+    // A key attached: Add key is offered to an account that writes encrypted itself, until it is added.
+    val holdsKeyFile = thread.messages.any { message -> message.attachments.any { functions.isOpenpgpKeyFile(it.mime) } }
+    LaunchedEffect(key.accountId, holdsKeyFile) { if (holdsKeyFile) model.loadKeys(key.accountId) }
+    val canAddKeys = state.accountKeys[key.accountId]?.security?.hasOpenpgpKey == true
+    val addedKeys = remember(key) { mutableStateListOf<String>() }
+    var addingKey by remember(key) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val actions = remember(model, key, canAddKeys) {
         MessageActions(
+            showSecurity = { explained = it.security },
+            compareKey = { model.openSettings(SettingsOpening.Key(it)) },
+            openAccountSecurity = { model.openSettings(SettingsOpening.Security(key.accountId)) },
+            isKey = { functions.isOpenpgpKeyFile(it.mime) },
+            offersKey = {
+                canAddKeys && functions.isOpenpgpKeyFile(it.mime) && it.size <= KEY_FILE_LIMIT.toULong() && "${it.messageId}/${it.attachmentId}" !in addedKeys
+            },
+            addKey = { file ->
+                if (!addingKey) {
+                    addingKey = true
+                    scope.launch {
+                        try {
+                            if (model.addAttachedKey(file, key.accountId)) addedKeys += "${file.messageId}/${file.attachmentId}"
+                        } finally {
+                            addingKey = false
+                        }
+                    }
+                }
+            },
             fetch = { model.remoteImage(it) },
             open = follow,
             loadImages = { model.allowImages(it) },
-            alwaysLoad = { source, message -> model.alwaysLoadImages(source, message) },
+            alwaysLoad = { source, message -> model.alwaysLoadImages(source, message, key) },
             openFile = openFile,
             shareFile = shareFile,
             addToCalendar = addToCalendar,
             isOwn = { model.state.value.isOwnAddress(it) },
             findRelated = { related, person -> model.findRelated(related, key, person) },
+            avatarColor = { message ->
+                if (!message.hasAvatarColor || model.pictures.isShown(message.from.address, message.authenticity, message.ownCopy)) null else ({ coloring = message })
+            },
+            copyLink = { message -> functions.messageLink(message.messageId)?.let { { copyLink(context, model, it) } } },
             flipReaderImages = { model.flipReaderImages(key) },
         )
     }
@@ -600,13 +719,14 @@ private fun Messages(
                         sender = shownFrom(message.from, state.ownAddresses, drafts, words),
                         reading = MessageReading(
                             showsOriginal = state.showsOriginal(message),
-                            loadsImages = state.loadsImages(message, functions),
-                            imageChoices = state.alwaysLoadChoices(message, functions),
+                            loadsImages = state.loadsImages(message, key, functions),
+                            imageChoices = state.alwaysLoadChoices(message, key, functions),
                             textScale = state.readingOptions.textScale,
                             darkEmails = state.readingOptions.darkEmails,
                             readerShowsImages = state.readerImagesShown(key),
                             readerLoadsImages = state.readerLoadsImages(message, key, functions),
                             readerImagesSetting = state.readingOptions.readerImages,
+                            attachmentsAbove = state.readingOptions.attachmentsAbove,
                         ),
                         actions = actions,
                         downloading = downloading,
@@ -674,17 +794,20 @@ private fun AsideLine(thread: OpenedThread?, bin: MessageBin?, showing: Boolean,
     }
 }
 
-/** A tapped web link: its real host and address first, then opening it outside Nimbra or the clipboard. */
+/**
+ * A tapped web link: its real host and address first (iOS's link confirmation), front-trimmed
+ * when long, then opening it outside Nimbra, the clipboard, or Full Link for the exact address.
+ */
 @Composable
-private fun LinkDialog(url: String, open: () -> Unit, copyLink: () -> Unit, dismiss: () -> Unit) {
+private fun LinkDialog(confirmation: LinkConfirmation, open: () -> Unit, copyLink: () -> Unit, fullLink: () -> Unit, dismiss: () -> Unit) {
     val colors = NimbraTheme.colors
     AlertDialog(
         onDismissRequest = dismiss,
         containerColor = colors.surfaceRaised,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textSecondary,
-        title = { Text(MailNavigation.shownHost(url), style = NimbraTextStyle.Headline.style) },
-        text = { Text(url, style = NimbraTextStyle.Footnote.style, maxLines = 6, overflow = TextOverflow.Ellipsis) },
+        title = { Text(confirmation.title, style = NimbraTextStyle.Headline.style) },
+        text = { Text(confirmation.preview, style = NimbraTextStyle.Footnote.style, maxLines = 6, overflow = TextOverflow.Ellipsis) },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 TextButton(onClick = { dismiss(); open() }) {
@@ -693,6 +816,11 @@ private fun LinkDialog(url: String, open: () -> Unit, copyLink: () -> Unit, dism
                 TextButton(onClick = { dismiss(); copyLink() }) {
                     Text(stringResource(R.string.copy_link), style = NimbraTextStyle.Body.style, color = colors.accent)
                 }
+                if (confirmation.isShortened) {
+                    TextButton(onClick = { dismiss(); fullLink() }) {
+                        Text(stringResource(R.string.full_link), style = NimbraTextStyle.Body.style, color = colors.accent)
+                    }
+                }
                 TextButton(onClick = dismiss) {
                     Text(stringResource(R.string.cancel), style = NimbraTextStyle.Body.style, color = colors.accent)
                 }
@@ -700,6 +828,12 @@ private fun LinkDialog(url: String, open: () -> Unit, copyLink: () -> Unit, dism
         },
     )
 }
+
+/** A calendar invitation read from its downloaded [file], waiting in Add to Calendar. */
+private class PendingInvite(val invite: CalendarInvite, val file: HandedFile, val mime: String)
+
+/** The text size from which the link's dialog shortens more (iOS's accessibility sizes). */
+private const val ACCESSIBILITY_FONT_SCALE = 1.5f
 
 /** A list's unsubscribe page: it opens in the browser after the person confirms (the page asks again). */
 @Composable
@@ -748,12 +882,14 @@ private fun browse(context: Context, url: String) {
     }
 }
 
-/** The FileProvider's address for a written attachment: readable only by the app it is handed to. */
-private fun shared(context: Context, file: File): Uri =
-    FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.attachments", file)
+/** An attachment's address, from the FileProvider or from memory: readable only by the app it is handed to. */
+private fun shared(context: Context, file: HandedFile): Uri = when (file) {
+    is HandedFile.OnDisk -> FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.attachments", file.file)
+    is HandedFile.InMemory -> SealedAttachments.uri(file)
+}
 
 /** Opens a downloaded attachment in the app the phone has for it. */
-private fun openFile(context: Context, file: File, mime: String) {
+private fun openFile(context: Context, file: HandedFile, mime: String) {
     val uri = shared(context, file)
     val intent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, safeMime(mime))
@@ -790,7 +926,7 @@ private fun addToCalendar(context: Context, invite: CalendarInvite): Boolean {
 }
 
 /** Shares a downloaded attachment through the system's share sheet. */
-private fun shareFile(context: Context, file: File, mime: String) {
+private fun shareFile(context: Context, file: HandedFile, mime: String) {
     val uri = shared(context, file)
     val intent = Intent(Intent.ACTION_SEND)
         .setType(safeMime(mime))

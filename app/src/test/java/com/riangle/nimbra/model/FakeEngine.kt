@@ -1,32 +1,55 @@
 package com.riangle.nimbra.model
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.key
 import com.riangle.nimbra.core.Account
 import com.riangle.nimbra.core.AccountKind
+import com.riangle.nimbra.core.AccountSecurity
 import com.riangle.nimbra.core.ActionOutcome
 import com.riangle.nimbra.core.AllInboxesPage
+import com.riangle.nimbra.core.AttachmentFacts
 import com.riangle.nimbra.core.AttachmentInfo
 import com.riangle.nimbra.core.Authenticity
+import com.riangle.nimbra.core.CategoryStyle
 import com.riangle.nimbra.core.Discovery
 import com.riangle.nimbra.core.DraftParts
 import com.riangle.nimbra.core.DraftQuote
+import com.riangle.nimbra.core.FolderRole
+import com.riangle.nimbra.core.InboxCategories
+import com.riangle.nimbra.core.InboxCategory
 import com.riangle.nimbra.core.JmapDiscovery
+import com.riangle.nimbra.core.KeptSignaturePicture
+import com.riangle.nimbra.core.KnownOpenPgpKey
+import com.riangle.nimbra.core.Label
 import com.riangle.nimbra.core.LabelCount
 import com.riangle.nimbra.core.MailMessage
+import com.riangle.nimbra.core.MailServers
 import com.riangle.nimbra.core.MailThread
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.MailboxEntry
-import com.riangle.nimbra.core.MailServers
 import com.riangle.nimbra.core.MailboxSection
 import com.riangle.nimbra.core.MailtoDraft
+import com.riangle.nimbra.core.MessageProtection
 import com.riangle.nimbra.core.NimbraException
+import com.riangle.nimbra.core.OpenPgpKey
+import com.riangle.nimbra.core.OpenPgpKeyTrust
+import com.riangle.nimbra.core.OutgoingFile
+import com.riangle.nimbra.core.OutgoingMessage
 import com.riangle.nimbra.core.PaletteColor
-import com.riangle.nimbra.core.SignInRequest
 import com.riangle.nimbra.core.Person
 import com.riangle.nimbra.core.Preferences
+import com.riangle.nimbra.core.ProtectionProblem
+import com.riangle.nimbra.core.RoleFolder
+import com.riangle.nimbra.core.ScheduledSend
+import com.riangle.nimbra.core.SecurityCertificate
+import com.riangle.nimbra.core.SecurityScheme
 import com.riangle.nimbra.core.SendLaterTime
+import com.riangle.nimbra.core.SignInRequest
+import com.riangle.nimbra.core.SignaturePicturePlacement
+import com.riangle.nimbra.core.SignaturePictureSize
 import com.riangle.nimbra.core.SnoozeTime
 import com.riangle.nimbra.core.SnoozedThread
-import com.riangle.nimbra.core.SplitCategory
 import com.riangle.nimbra.core.ThreadAction
 import com.riangle.nimbra.core.ThreadOutcome
 import com.riangle.nimbra.core.ThreadPage
@@ -109,19 +132,150 @@ class FakeEngine(var accountList: List<Account> = emptyList()) : MailEngine by u
         failing[name]?.let { throw it }
     }
 
+    override fun scheduledSends(accountId: String): List<ScheduledSend> = emptyList()
+
     override fun accounts(): List<Account> = accountList
+
+    // An account's own settings, kept as the engine keeps them
+
+    /** The labels each account's server lists. */
+    val labelLists = mutableMapOf<String, List<Label>>()
+    var roles = listOf<RoleFolder>()
+
+    private fun change(accountId: String, change: (Account) -> Account) {
+        if (accountList.none { it.id == accountId }) throw NimbraException.Invalid("No such account.")
+        accountList = accountList.map { if (it.id == accountId) change(it) else it }
+    }
+
+    override fun turnAccountOff(accountId: String): Boolean {
+        called("turnOff", accountId)
+        if (accountList.none { it.id != accountId && !it.off }) return false
+        change(accountId) { it.copy(off = true) }
+        return true
+    }
+
+    override fun turnAccountOn(accountId: String): Boolean {
+        called("turnOn", accountId)
+        change(accountId) { it.copy(off = false) }
+        return true
+    }
+
+    override fun muteAccount(accountId: String, muted: Boolean) {
+        called("mute", accountId, muted)
+        change(accountId) { it.copy(muted = muted) }
+    }
+
+    override fun setAlwaysBcc(accountId: String, addresses: List<String>): List<String> {
+        called("alwaysBcc", accountId, addresses)
+        change(accountId) { it.copy(alwaysBcc = addresses) }
+        return addresses
+    }
+
+    override fun labels(accountId: String): List<Label> {
+        called("labels", accountId)
+        return labelLists[accountId].orEmpty()
+    }
+
+    override fun roleFolders(accountId: String): List<RoleFolder> {
+        called("roleFolders", accountId)
+        return roles
+    }
+
+    override fun setRoleFolder(accountId: String, role: FolderRole, labelId: String?) = called("setRole", accountId, role, labelId)
+
+    override fun addSharedMailbox(accountId: String, address: String) {
+        called("addShared", accountId, address)
+        change(accountId) { it.copy(sharedMailboxes = it.sharedMailboxes + address) }
+    }
+
+    override fun removeSharedMailbox(accountId: String, address: String): Boolean {
+        called("removeShared", accountId, address)
+        change(accountId) { it.copy(sharedMailboxes = it.sharedMailboxes - address) }
+        return true
+    }
 
     override fun mailboxes(accountId: String): List<MailboxEntry> {
         called("mailboxes", accountId)
-        val gmail = accountList.first { it.id == accountId }.kind == AccountKind.GMAIL
-        val split = if (gmail) {
-            listOf(MailboxEntry(Mailbox.Inbox, MailboxSection.SPLIT, null)) +
-                SplitCategory.entries.map { MailboxEntry(Mailbox.Split(it), MailboxSection.SPLIT, null) }
-        } else {
-            emptyList()
+        val splits = when (categoriesOf(accountId).style) {
+            CategoryStyle.OFF -> emptyList()
+            CategoryStyle.CATEGORIES -> InboxSplit.gmail
+            CategoryStyle.IMPORTANT_OTHER -> listOf(InboxSplit.IMPORTANT, InboxSplit.OTHER)
+        }
+        val split = if (splits.isEmpty()) emptyList() else {
+            listOf(MailboxEntry(Mailbox.Inbox, MailboxSection.SPLIT, null)) + splits.map { MailboxEntry(it.mailbox, MailboxSection.SPLIT, null) }
         }
         return split + MailboxEntry(Mailbox.Starred, MailboxSection.MAILBOXES, null) +
             MailboxEntry(Mailbox.Label("L1"), MailboxSection.LABELS, "Travel")
+    }
+
+    // Inbox categories, kept as the engine keeps them: off until one is chosen
+
+    val categories = mutableMapOf<String, InboxCategories>()
+    val senderCategories = mutableMapOf<String, InboxCategory>()
+
+    /** The account's inbox divided in People, Notifications and Newsletters, as if chosen before. */
+    fun divide(accountId: String) {
+        categories[accountId] = InboxCategories(CategoryStyle.CATEGORIES, false, false, emptyList())
+    }
+
+    private fun categoriesOf(accountId: String): InboxCategories =
+        categories[accountId] ?: InboxCategories(CategoryStyle.OFF, false, false, emptyList())
+
+    override fun inboxCategories(accountId: String): InboxCategories = categoriesOf(accountId)
+
+    override fun setCategoryStyle(accountId: String, style: CategoryStyle) {
+        called("setCategoryStyle", accountId, style)
+        categories[accountId] = categoriesOf(accountId).copy(style = style)
+    }
+
+    override fun setSortOnGmail(accountId: String, on: Boolean) {
+        called("setSortOnGmail", accountId, on)
+        categories[accountId] = categoriesOf(accountId).copy(sortOnGmail = on)
+    }
+
+    override fun setImportantOnly(accountId: String, on: Boolean) {
+        called("setImportantOnly", accountId, on)
+        categories[accountId] = categoriesOf(accountId).copy(importantOnly = on)
+    }
+
+    override fun senderCategory(accountId: String, address: String): InboxCategory? {
+        called("senderCategory", address)
+        return senderCategories[address]
+    }
+
+    override fun chooseSenderCategory(accountId: String, address: String, category: InboxCategory?) {
+        called("chooseSenderCategory", address, category)
+        if (category == null) senderCategories -= address else senderCategories[address] = category
+    }
+
+    // One message a row
+
+    /** What `messagesPage` brings, by listing and page (null: the first). */
+    val messagePages = mutableMapOf<Pair<ListingKey, String?>, ThreadPage>()
+    /** What `readMessage` reads, by row id. */
+    val readMessages = mutableMapOf<String, MailThread>()
+    var foundMessages = ThreadPage(emptyList(), null)
+    val facts = mutableMapOf<String, Boolean>()
+
+    override fun messagesPage(accountId: String, mailbox: Mailbox, page: String?, limit: UInt): ThreadPage {
+        called("messagesPage", accountId, mailbox.routeId, page, limit)
+        if (mailbox == Mailbox.Snoozed || mailbox == Mailbox.Reminders) throw NimbraException.Invalid("Not one message a row.")
+        return messagePages[ListingKey(accountId, mailbox) to page] ?: ThreadPage(emptyList(), null)
+    }
+
+    override fun readMessage(accountId: String, rowId: String): MailThread {
+        called("readMessage", rowId)
+        return readMessages[rowId] ?: throw NimbraException.NotFound()
+    }
+
+    override fun searchMessages(accountId: String, query: String, page: String?, limit: UInt): ThreadPage {
+        called("searchMessages", query, page)
+        return foundMessages
+    }
+
+    override fun searchAttachmentFacts(accountId: String, query: String, threadIds: List<String>, newestMs: Long): List<AttachmentFacts> {
+        called("searchAttachmentFacts", threadIds.joinToString(","))
+        return threadIds.map { AttachmentFacts(facts[it], null) }
     }
 
     override fun cachedThreads(accountId: String, mailbox: Mailbox): List<ThreadRow> {
@@ -155,14 +309,18 @@ class FakeEngine(var accountList: List<Account> = emptyList()) : MailEngine by u
         return snoozedThreads[accountId].orEmpty()
     }
 
+    /** What the device keeps of every inbox, when not what the server lists; and the accounts that do not answer. */
+    var keptInboxRows: List<ThreadRow>? = null
+    val unreachable = mutableSetOf<String>()
+
     override fun cachedAllInboxes(): List<ThreadRow> {
         called("cachedAllInboxes")
-        return allInboxRows
+        return keptInboxRows ?: allInboxRows
     }
 
     override fun allInboxes(perAccount: UInt): AllInboxesPage {
         called("allInboxes", perAccount)
-        return page(allInboxRows)
+        return page(allInboxRows.filter { it.accountId !in unreachable }.groupBy { it.accountId }.values.flatMap { it.take(perAccount.toInt()) }.sortedByDescending { it.timestampMs })
     }
 
     override fun cachedEveryMailbox(mailbox: Mailbox): List<ThreadRow> {
@@ -258,6 +416,113 @@ class FakeEngine(var accountList: List<Account> = emptyList()) : MailEngine by u
         return account
     }
 
+    // Signing and encrypting
+
+    /** What `accountSecurity` says of an account; one without a key or a certificate otherwise. */
+    val securities = mutableMapOf<String, AccountSecurity>()
+    /** Why `protectionProblem` says a message cannot go as it asks; null when it can. */
+    var problem: (OutgoingMessage) -> ProtectionProblem? = { null }
+    /** The accounts' own keys, their certificates, and the key book. */
+    val ownKeys = mutableMapOf<String, OpenPgpKey>()
+    val certificates = mutableMapOf<String, SecurityCertificate>()
+    val book = mutableListOf<KnownOpenPgpKey>()
+    /** Whose keys a search brings: on their own domain, and on the key server. */
+    val onDomain = mutableSetOf<String>()
+    val onServer = mutableSetOf<String>()
+    var keyless = listOf<String>()
+
+    override fun accountSecurity(accountId: String): AccountSecurity {
+        failing["accountSecurity"]?.let { throw it }
+        failingOnce.remove("accountSecurity")?.let { throw it }
+        return securities[accountId] ?: AccountSecurity(false, false, null, MessageProtection(false, false, SecurityScheme.SMIME))
+    }
+
+    override fun protectionProblem(accountId: String, message: OutgoingMessage): ProtectionProblem? {
+        called("protectionProblem", accountId)
+        return problem(message)
+    }
+
+    override fun setDefaultProtection(accountId: String, sign: Boolean, encrypt: Boolean) {
+        called("setDefaultProtection", accountId, sign, encrypt)
+        val now = accountSecurity(accountId)
+        securities[accountId] = now.copy(protection = now.protection.copy(sign = sign, encrypt = encrypt))
+    }
+
+    override fun chooseSecurityScheme(accountId: String, scheme: SecurityScheme) {
+        called("chooseScheme", accountId, scheme)
+        val now = accountSecurity(accountId)
+        securities[accountId] = now.copy(scheme = scheme, protection = now.protection.copy(scheme = scheme))
+    }
+
+    override fun refreshOpenpgpKey(accountId: String) {}
+
+    override fun openpgpKey(accountId: String): OpenPgpKey? = ownKeys[accountId]
+
+    override fun generateOpenpgpKey(accountId: String): OpenPgpKey {
+        called("generateKey", accountId)
+        return SecurityFixture.key("own-$accountId").also { ownKeys[accountId] = it }
+    }
+
+    override fun importOpenpgpKey(accountId: String, bytes: ByteArray, passphrase: String?): OpenPgpKey {
+        called("importKey", accountId, if (passphrase == null) "locked" else "unlocked")
+        return SecurityFixture.key("imported").also { ownKeys[accountId] = it }
+    }
+
+    override fun removeOpenpgpKey(accountId: String) {
+        called("removeKey", accountId)
+        ownKeys -= accountId
+    }
+
+    override fun openpgpPublicKeyFile(accountId: String): OutgoingFile? =
+        ownKeys[accountId]?.let { OutgoingFile("OpenPGP_$accountId.asc", "application/pgp-keys", accountId.toByteArray()) }
+
+    override fun exportOpenpgpPublicKey(accountId: String): String? = ownKeys[accountId]?.let { "public $accountId" }
+
+    override fun exportOpenpgpBackup(accountId: String, passphrase: String?): String? {
+        called("backup", accountId, if (passphrase == null) "open" else "locked")
+        return ownKeys[accountId]?.let { "secret $accountId" }
+    }
+
+    override fun smimeCertificate(accountId: String): SecurityCertificate? = certificates[accountId]
+
+    override fun importSmimeCertificate(accountId: String, p12: ByteArray, password: String): SecurityCertificate {
+        called("importCertificate", accountId)
+        return SecurityFixture.certificate.also { certificates[accountId] = it }
+    }
+
+    override fun openpgpBook(): List<KnownOpenPgpKey> = book.toList()
+
+    override fun openpgpKnownKey(fingerprint: String): KnownOpenPgpKey? = book.firstOrNull { it.key.fingerprint == fingerprint }
+
+    override fun openpgpKeyBefore(fingerprint: String): KnownOpenPgpKey? = book.firstOrNull { it.trust != OpenPgpKeyTrust.CHANGED }
+
+    override fun importOpenpgpPublicKeys(bytes: ByteArray): List<OpenPgpKey> {
+        called("importPublicKeys", bytes.size)
+        return listOf(SecurityFixture.key("a"), SecurityFixture.key("b"))
+    }
+
+    override fun verifyOpenpgpKey(fingerprint: String) {
+        called("verifyKey", fingerprint)
+        book.replaceAll { if (it.key.fingerprint == fingerprint) it.copy(trust = OpenPgpKeyTrust.VERIFIED) else it }
+    }
+
+    override fun removeOpenpgpBookKey(fingerprint: String) {
+        called("removeBookKey", fingerprint)
+        book.removeAll { it.key.fingerprint == fingerprint }
+    }
+
+    override fun discoverOpenpgpKey(accountId: String, address: String): OpenPgpKey? {
+        called("discover", address)
+        return if (address in onDomain) SecurityFixture.key(address).also { keyless = keyless - address } else null
+    }
+
+    override fun searchOpenpgpKeyserver(address: String): OpenPgpKey? {
+        called("keyserver", address)
+        return if (address in onServer) SecurityFixture.key(address).also { keyless = keyless - address } else null
+    }
+
+    override fun missingOpenpgpKeys(addresses: List<String>): List<String> = addresses.filter { it in keyless }
+
     // Reading and actions
 
     override fun cachedThread(accountId: String, threadId: String): MailThread? {
@@ -323,7 +588,7 @@ class FakeEngine(var accountList: List<Account> = emptyList()) : MailEngine by u
 
     private fun page(rows: List<ThreadRow>): AllInboxesPage {
         val unread = rows.filter { it.unread }.groupBy { it.accountId.orEmpty() }
-        return AllInboxesPage(rows, accountList.map { LabelCount(it.id, (unread[it.id]?.size ?: 0).toUInt(), 0u) }, 0u)
+        return AllInboxesPage(rows, accountList.filter { it.id !in unreachable }.map { LabelCount(it.id, (unread[it.id]?.size ?: 0).toUInt(), 0u) }, unreachable.size.toUInt())
     }
 
     companion object {
@@ -473,12 +738,56 @@ class FakeFunctions : EngineFunctions {
         val query = rest.substringAfter('?', "").split('&').filter { it.contains('=') }
             .associate { it.substringBefore('=').lowercase() to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
         fun list(value: String?) = value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        return MailtoDraft(list(URLDecoder.decode(to, "UTF-8")), list(query["cc"]), list(query["bcc"]), query["subject"].orEmpty(), query["body"].orEmpty())
+        return MailtoDraft(list(URLDecoder.decode(to, "UTF-8")), list(query["cc"]), list(query["bcc"]), query["subject"].orEmpty(), query["body"].orEmpty(), query["from"])
     }
+
+    override fun messageLink(messageId: String): String? =
+        messageId.takeIf { '@' in it && ' ' !in it }?.let { "nimbra://message/" + it.removeSurrounding("<", ">") }
+
+    override fun parseMessageLink(link: String): String? =
+        link.takeIf { it.startsWith("nimbra://message/") }?.let { "<${it.removePrefix("nimbra://message/")}>" }
 
     override fun sendLaterTimes(): List<SendLaterTime> = sendLaterTimes
 
     override fun contactScanPauseSeconds(): UInt = 30u
+
+    /** The signature pictures kept: `nimbra-sig:` addresses and their `data:` images. */
+    val signaturePictures = mutableMapOf<String, String>()
+    var pictureRefused: NimbraException? = null
+
+    override fun addSignaturePicture(bytes: ByteArray): KeptSignaturePicture {
+        pictureRefused?.let { throw it }
+        val id = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        signaturePictures["nimbra-sig:$id"] = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(bytes)
+        return KeptSignaturePicture(id, "nimbra-sig:$id", 200u, 100u)
+    }
+
+    /** As the engine lays a picture out (`signature::inline_picture`, cleaned). */
+    override fun signaturePictureHtml(
+        text: String,
+        picture: KeptSignaturePicture,
+        alt: String,
+        placement: SignaturePicturePlacement,
+        size: SignaturePictureSize,
+    ): String {
+        val tall = when (size) {
+            SignaturePictureSize.SMALL -> 40u
+            SignaturePictureSize.MEDIUM -> 64u
+            SignaturePictureSize.LARGE -> 96u
+        }
+        val height = minOf(tall, picture.height)
+        val width = (picture.width * height + picture.height - 1u) / picture.height
+        val said = if (alt.isEmpty()) "" else " alt=\"${SignatureHTML.escape(alt, quotes = true)}\""
+        val image = "<img src=\"${picture.src}\"$said width=\"$width\" height=\"$height\" style=\"vertical-align:middle\">"
+        if (placement == SignaturePicturePlacement.ABOVE || text.isEmpty()) return "<div>$image</div>$text"
+        return "<table border=\"0\" cellpadding=\"0\" cellspacing=\"0\"><tbody><tr><td valign=\"middle\" style=\"padding-right:16px\">" +
+            "$image</td><td valign=\"middle\">$text</td></tr></tbody></table>"
+    }
+
+    override fun signaturePictureDataUri(src: String): String? = signaturePictures[src]
+
+    override fun signatureHtmlShown(html: String): String =
+        signaturePictures.entries.fold(html) { shown, (src, data) -> shown.replace(src, data) }
 
     /** The engine's palette (`label_colors::PALETTE`), as the Mac orders it. */
     override fun colorPalette(): List<PaletteColor> = listOf(

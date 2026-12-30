@@ -225,6 +225,8 @@ private suspend fun AppModel.settle(action: BulkAction, went: List<BulkItem>) {
     if (action is BulkAction.Snooze || action == BulkAction.Unsnooze) {
         for (account in accounts) loadSnoozes(account)
         scheduleSnoozeReturns()
+        // A message's row takes its whole conversation with it.
+        for (item in went.filter { it.key.isMessage }.distinctBy { it.key.accountId }) relistMessagesAfter(item.key)
     }
     // Read or out of the inbox: its notification goes too.
     if (action == BulkAction.Apply(ThreadAction.MARK_READ) || action.removesEverywhere || action.takesOutOfInbox) {
@@ -336,7 +338,7 @@ internal fun AppModel.reflect(action: BulkAction, items: List<BulkItem>) {
             ThreadAction.UNSTAR -> updateMany(ids) { _, row -> row.copy(starred = false) }
             else -> Unit
         }
-        is BulkAction.Restore -> takeOut(ids) { it.mailbox == action.from }
+        is BulkAction.Restore -> takeOut(ids) { _state.value.actsAs(it) == action.from }
         is BulkAction.Snooze, BulkAction.Unsnooze -> Unit
         is BulkAction.Label -> updateMany(ids) { _, row -> row.withLabel(action.label.id) }
         is BulkAction.Unlabel -> {
@@ -345,7 +347,7 @@ internal fun AppModel.reflect(action: BulkAction, items: List<BulkItem>) {
         }
         is BulkAction.Move -> {
             updateMany(ids) { _, row -> row.withLabel(action.label.id) }
-            if (action.leavesInbox) takeOut(ids) { it.mailbox.isInboxLike }
+            if (action.leavesInbox) takeOut(ids) { _state.value.actsAs(it).isInboxLike }
         }
         is BulkAction.Unmove -> {
             updateMany(ids) { _, row -> row.copy(labels = row.labels - action.label.id) }

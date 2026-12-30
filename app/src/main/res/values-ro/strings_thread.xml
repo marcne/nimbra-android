@@ -141,4 +141,16 @@
         <item quantity="other">%1$s, %2$s și încă %3$d de persoane</item>
     </plurals>
     <string name="shows_hidden_messages">Afișează mesajele ascunse</string>
+    <string name="full_link">Link complet</string>
+    <string name="event_all_day">Toată ziua</string>
+    <string name="copy_nimbra_link">Copiază linkul Nimbra</string>
+    <string name="link_copied">Link copiat</string>
+    <string name="link_not_found">Nimbra nu a găsit acest e-mail în conturile dvs.</string>
+    <string name="link_not_understood">Nimbra nu poate deschide acest link.</string>
+    <string name="more_files">Încă %1$s</string>
+    <plurals name="more_files_label">
+        <item quantity="one">Arată încă %d atașament</item>
+        <item quantity="few">Arată încă %d atașamente</item>
+        <item quantity="other">Arată încă %d de atașamente</item>
+    </plurals>
 </resources>

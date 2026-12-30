@@ -50,8 +50,24 @@ data class MailNotification(
     /** Grouped by account, as on the Mac. */
     val group: String get() = NotificationId.group(account)
 
+    /**
+     * The same for an encrypted message: who it is from, and none of what was decrypted, neither
+     * its words nor the subject that came inside (a notification shows on the lock screen, and
+     * the system keeps it).
+     */
+    fun withheld(): MailNotification = copy(subtitle = "", body = NoteText.EncryptedMessage)
+
     companion object {
         fun id(account: String, thread: String) = NotificationId.thread(account, thread)
+
+        /**
+         * A Send later message that was due and cannot be protected as it asks. It names neither
+         * its subject nor who it is to: either may be what was to be encrypted.
+         */
+        fun heldSend(account: String, draft: String, sound: Boolean) = MailNotification(
+            id = NotificationId.heldSend(account, draft), account = account, thread = null,
+            title = NoteText.HeldSend, body = NoteText.HeldSendWhy, sound = sound,
+        )
 
         /**
          * New mail from `check_for_changes`, as the Mac shows it: nothing when notifications are
@@ -122,6 +138,9 @@ sealed interface NoteText {
     data class MoreNew(val count: Int) : NoteText
     data object BackFromSnooze : NoteText
     data object NoReplyYet : NoteText
+    data object EncryptedMessage : NoteText
+    data object HeldSend : NoteText
+    data object HeldSendWhy : NoteText
 
     fun resolve(resources: Resources): String = when (this) {
         is Verbatim -> text
@@ -129,5 +148,8 @@ sealed interface NoteText {
         is MoreNew -> resources.getQuantityString(R.plurals.more_new_messages, count, count)
         BackFromSnooze -> resources.getString(R.string.back_from_snooze)
         NoReplyYet -> resources.getString(R.string.no_reply_yet)
+        EncryptedMessage -> resources.getString(R.string.encrypted_message)
+        HeldSend -> resources.getString(R.string.held_send_title)
+        HeldSendWhy -> resources.getString(R.string.held_send_body)
     }
 }

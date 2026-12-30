@@ -150,4 +150,17 @@
         <item quantity="other">%1$s, %2$s і ще %3$d відправника</item>
     </plurals>
     <string name="shows_hidden_messages">Показує приховані листи</string>
+    <string name="full_link">Повне посилання</string>
+    <string name="event_all_day">Увесь день</string>
+    <string name="copy_nimbra_link">Копіювати посилання Nimbra</string>
+    <string name="link_copied">Посилання скопійовано</string>
+    <string name="link_not_found">Nimbra не знайшла цей лист у ваших облікових записах.</string>
+    <string name="link_not_understood">Nimbra не може відкрити це посилання.</string>
+    <string name="more_files">Ще %1$s</string>
+    <plurals name="more_files_label">
+        <item quantity="one">Показати ще %d вкладення</item>
+        <item quantity="few">Показати ще %d вкладення</item>
+        <item quantity="many">Показати ще %d вкладень</item>
+        <item quantity="other">Показати ще %d вкладення</item>
+    </plurals>
 </resources>

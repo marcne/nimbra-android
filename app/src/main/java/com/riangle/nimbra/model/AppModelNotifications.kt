@@ -1,11 +1,15 @@
 package com.riangle.nimbra.model
 
 import com.riangle.nimbra.background.MailNotification
+import com.riangle.nimbra.background.NoteText
 import com.riangle.nimbra.background.NotificationButton
 import com.riangle.nimbra.background.NotificationId
 import com.riangle.nimbra.background.NotificationPermission
 import com.riangle.nimbra.background.NotificationResponder
+import com.riangle.nimbra.background.NotificationSound
+import com.riangle.nimbra.core.Account
 import com.riangle.nimbra.core.Authenticity
+import com.riangle.nimbra.core.EncryptionState
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.NimbraException
 import com.riangle.nimbra.core.SnoozedThread
@@ -36,25 +40,25 @@ import kotlinx.coroutines.launch
 data class NotificationsState(
     /** Whether Android lets Nimbra notify, as last read. */
     val permission: NotificationPermission = NotificationPermission.NotAsked,
-    /** Accounts whose new mail does not notify (their switch in Settings). */
-    val muted: Set<String> = emptySet(),
     /** 16 · Ask is up. */
     val isAsking: Boolean = false,
     /** The thread a tapped notification opens; the Inbox opens it and clears it. */
     val notifiedThread: ThreadKey? = null,
     /** The buttons new-mail notifications show, as chosen in Settings. */
     val buttons: List<NotificationButton> = NotificationButton.standard,
+    /** The sound new mail and snoozes' returns play, as chosen in Settings. */
+    val sound: NotificationSound = NotificationSound.NimbraChime,
 )
 
-private fun AppModel.updateNotifications(change: (NotificationsState) -> NotificationsState) =
+internal fun AppModel.updateNotifications(change: (NotificationsState) -> NotificationsState) =
     _state.update { it.copy(notifications = change(it.notifications)) }
 
 // Permission
 
-/** Reads again whether Android lets Nimbra notify, and the per-account switches. */
+/** Reads again whether Android lets Nimbra notify, and what is chosen for notifications. */
 internal suspend fun AppModel.loadNotificationSettings() {
     val permission = upkeep.notifier.permission()
-    updateNotifications { it.copy(permission = permission, muted = upkeep.store.muted, buttons = upkeep.store.buttons) }
+    updateNotifications { it.copy(permission = permission, buttons = upkeep.store.buttons, sound = upkeep.store.sound) }
 }
 
 /**
@@ -65,6 +69,16 @@ fun AppModel.setNotificationButton(button: NotificationButton, on: Boolean) {
     val buttons = NotificationButton.setting(button, on, upkeep.store.buttons)
     upkeep.store.buttons = buttons
     updateNotifications { it.copy(buttons = buttons) }
+}
+
+/**
+ * Settings › Notifications › Notification sound: kept, and new mail and the snoozes' returns
+ * play it from the next one (Android: on the sound's own channel).
+ */
+fun AppModel.setNotificationSound(sound: NotificationSound) {
+    upkeep.store.sound = sound
+    upkeep.notifier.setSound(sound)
+    updateNotifications { it.copy(sound = sound) }
 }
 
 /** "Turn on notifications" (16 · Ask): the system's prompt; allowed, the badge follows at once. */
@@ -81,12 +95,13 @@ internal suspend fun AppModel.allowNotifications() {
 }
 
 /**
- * Preferences changed (notifications, their sound, the badge), or the permission: the badge
- * and the scheduled returns follow them.
+ * Preferences changed (notifications, their sound, the badge), or the permission: the badge,
+ * the scheduled returns and push follow them.
  */
 internal suspend fun AppModel.notificationPreferencesChanged() {
     updateBadge()
     scheduleSnoozeReturns()
+    syncPush()
 }
 
 /** "Not now": 16 · Ask does not come back by itself; Settings can still turn them on. */
@@ -95,15 +110,48 @@ fun AppModel.notNowNotifications() {
     upkeep.store.asked = true
 }
 
-/** Whether an account's new mail notifies (its switch in Settings). */
-fun AppState.notifies(accountId: String): Boolean = accountId !in notifications.muted
+/** Whether an account's new mail notifies: not muted in Settings (its Space may still be). */
+fun AppState.notifies(accountId: String): Boolean = account(accountId)?.muted != true
 
+/**
+ * Whether an account's new mail notifies now: turned on, and neither it nor its Space muted, as
+ * shown and as the engine says (which knows Preferences' notifications too). Memory only.
+ */
+internal suspend fun AppModel.notifiesNow(accountId: String): Boolean =
+    _state.value.account(accountId)?.off != true && _state.value.notifiesNewMail(accountId) && engine(null) { it.notifiesAccount(accountId) } != false
+
+/**
+ * Mutes an account, or not: its mail still syncs and counts in its inbox, but new mail sends no
+ * notification and is left off the badge. Shown at once, kept by the engine, and put back when
+ * it refuses. Disk.
+ */
 fun AppModel.setNotifies(on: Boolean, accountId: String) {
-    val muted = _state.value.notifications.muted.let { if (on) it - accountId else it + accountId }
-    upkeep.store.muted = muted
-    updateNotifications { it.copy(muted = muted) }
-    // An account switched off has no returns waiting; switched on, its come back.
-    work.launch { scheduleSnoozeReturns() }
+    if (_state.value.notifies(accountId) == on) return
+    upkeep.store.keptMutes?.let { upkeep.store.keptMutes = it - accountId }
+    changeAccount(accountId) { it.copy(muted = !on) }
+    work.launch {
+        if (engine(accountId, report = true) { it.muteAccount(accountId, !on) } == null) {
+            changeAccount(accountId) { it.copy(muted = on) }
+            return@launch
+        }
+        // An account switched off has no returns waiting, nor push; switched on, they come back.
+        notificationPreferencesChanged()
+    }
+}
+
+/**
+ * The accounts muted on this phone before the engine kept them, moved into it once: the phone's
+ * own list goes when every one is, and is tried again at the next start otherwise. One no longer
+ * here is dropped. Disk.
+ */
+internal suspend fun AppModel.adoptKeptMutes(accounts: List<Account>) {
+    val kept = upkeep.store.keptMutes ?: return
+    var left = kept
+    for (id in kept) {
+        val moved = accounts.none { it.id == id } || engine(null) { it.muteAccount(id, true) } != null
+        if (moved) left = left - id
+    }
+    upkeep.store.keptMutes = left
 }
 
 // New mail
@@ -129,20 +177,48 @@ internal suspend fun AppModel.checkForNewMail(canAsk: Boolean) {
             if (preferences.badgeAllFolders) countUnreadElsewhere(account)
             if (result.expired) shownInbox(account)?.let { refresh(it) }
             val state = _state.value
-            // Silent when the account is muted here or its Space is (the engine's `notify` says so too).
-            val notes = MailNotification.newMail(result, account, muted = !state.notifiesNewMail(account), sound = preferences.notificationSound)
-            if (notes.isEmpty()) continue
-            when {
-                state.notifications.permission == NotificationPermission.Allowed -> for (note in withPictures(notes)) upkeep.notifier.post(note)
+            // Silent when the account is muted or its Space is (the engine's `notify` says so too).
+            val notes = MailNotification.newMail(result, account, muted = !notifiesNow(account), sound = preferences.notificationSound)
+            if (notes.isNotEmpty()) when {
+                state.notifications.permission == NotificationPermission.Allowed -> for (note in withPictures(withholding(notes))) upkeep.notifier.post(note)
                 state.notifications.permission == NotificationPermission.NotAsked && canAsk && !store.asked ->
                     updateNotifications { it.copy(isAsking = true) }
                 else -> Unit
             }
+            // Its filters ran in that check, after the inbox was listed: what they took out or marked is listed
+            // again. After the notifications, which must not wait for it, and only in front, where a list shows.
+            val inFront = !inBackground && _state.value.phase == Phase.SignedIn
+            if (inFront && !result.expired && result.changedThreads.isNotEmpty() && engine(account) { it.filters(account) }?.isNotEmpty() == true) relistFiltered(account)
         }
     } finally {
         store.checking.set(false)
     }
 }
+
+/**
+ * [notes] with those of encrypted conversations saying only that ([MailNotification.withheld]):
+ * once a message was read, its row's subject and first words are what was decrypted. One that
+ * cannot be looked at is held back the same way. New mail not kept here is as the server lists
+ * it, with nothing decrypted. A snooze's subject was kept with it, and may be a decrypted one:
+ * unless its messages are here to say it is not, it shows who wrote instead ([senders], by the
+ * notification's id, only for snoozes). Disk.
+ */
+private suspend fun AppModel.withholding(notes: List<MailNotification>, senders: Map<String, String>? = null): List<MailNotification> = notes.map { note ->
+    val thread = note.thread ?: return@map note
+    val kept = engine(null) { listOf(it.cachedThread(note.account, thread)) }
+    val messages = kept?.single()?.messages.orEmpty()
+    val isEncrypted = messages.any { it.protectedSubject != null || (it.security?.encryption ?: EncryptionState.NONE) != EncryptionState.NONE }
+    when {
+        isEncrypted -> note.withheld()
+        senders != null && messages.isEmpty() -> note.copy(subtitle = "", body = NoteText.Verbatim(senders[note.id].orEmpty()))
+        kept == null -> note.withheld()
+        else -> note
+    }
+}
+
+/** Who wrote each snoozed conversation, by its notification's id: never encrypted, unlike its subject. */
+private fun sendersOf(snoozed: List<Pair<String, SnoozedThread>>): Map<String, String> =
+    snoozed.associate { (account, thread) -> MailNotification.id(thread.accountId ?: account, thread.threadId) to thread.sender }
 
 // Snoozes
 
@@ -173,10 +249,10 @@ internal suspend fun AppModel.scheduleSnoozeReturns() {
         store.scheduledReturns = emptySet()
         return
     }
-    // Muted here, or in a muted Space.
+    // Muted, or in a muted Space.
     val shown = _state.value
-    val silent = store.muted + shown.accounts.map { it.id }.filter { shown.isSpaceMuted(it) }
-    val returns = MailNotification.returns(snoozed, upkeep.now(), silent, preferences.notificationSound)
+    val silent = shown.accounts.map { it.id }.filterNot { shown.notifiesNewMail(it) }.toSet()
+    val returns = withholding(MailNotification.returns(snoozed, upkeep.now(), silent, preferences.notificationSound), sendersOf(snoozed))
     val wanted = returns.map { it.id }.toSet()
     notifier.cancel(pending.filter { it !in wanted })
     for (note in returns) notifier.post(note)
@@ -233,7 +309,7 @@ internal suspend fun AppModel.wakeDueSnoozes() {
         // Its alarm went off already: it showed. Still waiting (late, or lost to a restart): now instead.
         val showed = scheduled.remove(note.id) && note.id !in waiting
         if (note.id in waiting) upkeep.notifier.cancel(listOf(note.id))
-        if (!showed && canNotify && state.notifies(note.account)) upkeep.notifier.post(note)
+        if (!showed && canNotify && state.notifiesNewMail(note.account)) withholding(listOf(note), sendersOf(listOf(account to thread))).forEach { upkeep.notifier.post(it) }
     }
     store.scheduledReturns = scheduled
 }
@@ -344,6 +420,7 @@ internal suspend fun AppModel.updateBadge() {
  * (`notifiedThread`).
  */
 fun AppModel.openNotification(id: String, subject: String) {
+    if (NotificationId.heldSendAccount(id) != null) return showHeldSend(id)
     work.launch {
         state.first { it.phase != Phase.Starting }
         answerNotification(id, NotificationResponder.OPEN, subject)
@@ -362,6 +439,11 @@ suspend fun AppModel.answerNotification(id: String, action: String, subject: Str
     val about = NotificationId.parse(id) ?: return
     if (!openEngine()) return
     if (_state.value.accounts.isEmpty()) reloadAccounts()
+    // Turned off or removed since it showed: nothing of it opens or changes here.
+    if (_state.value.accounts.none { it.id == about.account }) {
+        upkeep.notifier.withdraw(listOf(id))
+        return
+    }
     val thread = about.thread ?: return
     val key = ThreadKey(about.account, thread)
     when (action) {

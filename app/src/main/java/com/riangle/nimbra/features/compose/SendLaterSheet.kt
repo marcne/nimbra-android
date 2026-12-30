@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.annotation.StringRes
 import com.riangle.nimbra.R
 import com.riangle.nimbra.core.SendLaterKind
 import com.riangle.nimbra.core.SendLaterTime
@@ -45,6 +47,8 @@ import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
 import com.riangle.nimbra.design.PrimaryButton
+import com.riangle.nimbra.engine.EngineFunctions
+import com.riangle.nimbra.features.snooze.TypedTimeCard
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -57,11 +61,18 @@ import kotlinx.coroutines.launch
 /**
  * 13 · Compose · Send later, as a bottom sheet: the engine's times, any day and time, and honest
  * words about when it goes: Nimbra sends it when it next runs at or after that time.
- * (iOS: SendLaterSheet.) [schedule] gets when, in ms since 1970.
+ * (iOS: SendLaterSheet.) Scheduled's Change time is the same sheet, by its own [title]. [schedule] gets when, in ms since 1970.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SendLaterSheet(subject: String, times: List<SendLaterTime>, onDismiss: () -> Unit, schedule: (Long) -> Unit) {
+fun SendLaterSheet(
+    subject: String,
+    functions: EngineFunctions,
+    times: List<SendLaterTime>,
+    onDismiss: () -> Unit,
+    @StringRes title: Int = R.string.send_later,
+    schedule: (Long) -> Unit,
+) {
     val colors = NimbraTheme.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -82,6 +93,7 @@ fun SendLaterSheet(subject: String, times: List<SendLaterTime>, onDismiss: () ->
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -91,7 +103,7 @@ fun SendLaterSheet(subject: String, times: List<SendLaterTime>, onDismiss: () ->
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(stringResource(R.string.send_later), style = NimbraTextStyle.Headline.style, color = colors.textPrimary)
+                Text(stringResource(title), style = NimbraTextStyle.Headline.style, color = colors.textPrimary)
                 Text(
                     subject.ifEmpty { stringResource(R.string.compose_new_message) }.uppercase(),
                     style = NimbraTextStyle.Overline.style,
@@ -100,6 +112,7 @@ fun SendLaterSheet(subject: String, times: List<SendLaterTime>, onDismiss: () ->
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            TypedTimeCard(functions, ::pick)
             GroupCard {
                 times.forEachIndexed { index, time ->
                     GroupRow(

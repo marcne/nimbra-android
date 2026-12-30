@@ -1,6 +1,5 @@
 package com.riangle.nimbra.features.inbox
 
-import com.riangle.nimbra.model.labelColor
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -31,24 +30,29 @@ import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
 import com.riangle.nimbra.design.ShortScreen
 import com.riangle.nimbra.core.Mailbox
-import com.riangle.nimbra.features.mailboxes.rowMenuItems
-import com.riangle.nimbra.core.SplitCategory
 import com.riangle.nimbra.core.ThreadRow
 import com.riangle.nimbra.design.LoadingRows
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
 import com.riangle.nimbra.design.PullToCheckBox
 import com.riangle.nimbra.design.gap
+import com.riangle.nimbra.features.gatekeeper.KeepsTopForWaitingLine
+import com.riangle.nimbra.features.gatekeeper.waitingLine
 import com.riangle.nimbra.features.inboxzero.InboxZeroView
+import com.riangle.nimbra.features.mailboxes.MessagesUnavailable
+import com.riangle.nimbra.features.mailboxes.rowMenuItems
 import com.riangle.nimbra.features.selection.SelectionHeaderRow
 import com.riangle.nimbra.features.selection.SelectsThreads
 import com.riangle.nimbra.features.selection.rowSelecting
-import com.riangle.nimbra.model.isSelecting
 import com.riangle.nimbra.model.AppState
 import com.riangle.nimbra.model.InboxFilter
+import com.riangle.nimbra.model.InboxSplit
 import com.riangle.nimbra.model.InboxType
 import com.riangle.nimbra.model.ThreadGroup
+import com.riangle.nimbra.model.isSelecting
+import com.riangle.nimbra.model.labelColor
 import com.riangle.nimbra.model.labelNames
+import com.riangle.nimbra.model.waitingPeople
 
 /**
  * 02 · Inbox: every account's inbox merged (or the account picked; a Gmail account's split
@@ -60,6 +64,9 @@ import com.riangle.nimbra.model.labelNames
  * In a column beside the thread (tablet, foldable), [bar] takes the phone's top bar's place,
  * [showsChips] is off where the sidebar lists the categories, and [showsInboxZero] is off
  * where the layout draws Inbox zero behind every column (iOS: InboxList).
+ *
+ * While someone waits for an answer in Gatekeeper, its line is first in the list, empty or not;
+ * [onGatekeeper] opens theirs, of the account listed or (null) of every one.
  *
  * With [swipes], the list can select (its More's Select, a row's Select): the top bar gives way
  * to Cancel, how many are picked and Select all (where the layout's [bar] does not draw its
@@ -74,7 +81,7 @@ fun InboxScreen(
     onShowInbox: (accountId: String?) -> Unit,
     onSearch: () -> Unit,
     onFilter: (InboxFilter) -> Unit,
-    onSplit: (SplitCategory?) -> Unit,
+    onSplit: (InboxSplit?) -> Unit,
     onRefresh: suspend () -> Int?,
     onLoadMore: () -> Unit,
     onOpen: (ThreadRow) -> Unit,
@@ -87,6 +94,7 @@ fun InboxScreen(
     showsChips: Boolean = true,
     showsInboxZero: Boolean = true,
     titleLeads: Boolean = false,
+    onGatekeeper: ((accountId: String?) -> Unit)? = null,
 ) {
     val colors = NimbraTheme.colors
     val key = state.inboxKey
@@ -127,13 +135,16 @@ fun InboxScreen(
             }
         }
         PullToCheckBox(onCheck = onRefresh, modifier = Modifier.weight(1f), state = pull) {
+            val isLineShown = onGatekeeper != null && !isSelecting && state.waitingPeople(key).isNotEmpty()
+            KeepsTopForWaitingLine(list, isLineShown)
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomInset)) {
                 if (chips) {
                     item(key = "chips") { SplitChips(state, onSplit, if (ShortScreen.on) Modifier.padding(top = 8.dp, bottom = 6.dp) else Modifier.padding(top = 12.dp, bottom = 16.dp)) }
                 }
+                if (isLineShown) waitingLine(state, key, onGatekeeper, overSky = isZero)
                 when {
                     threads.isNotEmpty() -> {
-                        if (!chips) item(key = "gap") { Spacer(Modifier.height(12.dp)) }
+                        if (!chips && !isLineShown) item(key = "gap") { Spacer(Modifier.height(12.dp)) }
                         if (shown.isEmpty()) {
                             item(key = "no-unread") {
                                 Text(
@@ -186,6 +197,7 @@ fun InboxScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
                         )
                     }
+                    listing?.isUnavailable == true -> item(key = "unavailable") { MessagesUnavailable(onRefresh) }
                     else -> item(key = "loading") {
                         LoadingRows(stringResource(R.string.loading_mail), Modifier.padding(top = 4.dp))
                     }

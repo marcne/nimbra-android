@@ -9,10 +9,6 @@
     <string name="use_another_address">Përdor një adresë tjetër</string>
     <string name="private_by_default">Privat që në fillim. Pa reklama, pa gjurmim.</string>
     <string name="inbox">Kutia hyrëse</string>
-    <string name="split_primary">Kryesore</string>
-    <string name="split_updates">Përditësime</string>
-    <string name="split_promotions">Promovime</string>
-    <string name="split_social">Sociale</string>
     <string name="yesterday">Dje</string>
     <string name="unread">Palexuar</string>
     <string name="unknown_sender">Dërgues i panjohur</string>
@@ -37,4 +33,6 @@
     <string name="sign_in_microsoft_not_set_up">Hyrja me Microsoft nuk është konfiguruar në këtë version të Nimbra.</string>
     <string name="sign_in_page_failed">Faqja e hyrjes nuk u hap dot. Provoni përsëri.</string>
     <string name="still_opening">Nimbra ende po hapet. Provoni përsëri.</string>
+    <!-- The quiet notification Android shows while a push wakes Nimbra to check (Android 10 and 11). -->
+    <string name="push_checking">Po kontrollohet posta…</string>
 </resources>

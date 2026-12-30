@@ -9,10 +9,6 @@
     <string name="use_another_address">다른 주소 사용</string>
     <string name="private_by_default">기본적으로 비공개. 광고도 추적도 없습니다.</string>
     <string name="inbox">받은 편지함</string>
-    <string name="split_primary">기본</string>
-    <string name="split_updates">업데이트</string>
-    <string name="split_promotions">프로모션</string>
-    <string name="split_social">소셜</string>
     <string name="yesterday">어제</string>
     <string name="unread">읽지 않음</string>
     <string name="unknown_sender">알 수 없는 발신자</string>
@@ -37,4 +33,6 @@
     <string name="sign_in_microsoft_not_set_up">이 Nimbra 빌드에는 Microsoft 로그인이 설정되어 있지 않습니다.</string>
     <string name="sign_in_page_failed">로그인 페이지를 열 수 없습니다. 다시 시도하십시오.</string>
     <string name="still_opening">Nimbra가 아직 열리는 중입니다. 다시 시도하십시오.</string>
+    <!-- The quiet notification Android shows while a push wakes Nimbra to check (Android 10 and 11). -->
+    <string name="push_checking">메일 확인 중…</string>
 </resources>

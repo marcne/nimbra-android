@@ -10,9 +10,10 @@ import com.riangle.nimbra.core.DraftMessage
 import com.riangle.nimbra.core.MailMessage
 import com.riangle.nimbra.core.MailThread
 import com.riangle.nimbra.core.Mailbox
+import com.riangle.nimbra.core.MessageSecurity
+import com.riangle.nimbra.core.Person
 import com.riangle.nimbra.core.SignatureInfo
 import com.riangle.nimbra.core.SnoozedThread
-import com.riangle.nimbra.core.Person
 import com.riangle.nimbra.core.SplitCategory
 import com.riangle.nimbra.core.TextBlock
 import com.riangle.nimbra.core.TextSpan
@@ -105,7 +106,7 @@ object SampleData {
                     // New since the thread was last read: it opens on these (`Folding.opening`).
                     message(jonah, listOf(mira, me), daysAgo(1), "Numbers look right to me. Looping Luan in for final sign-off.", unread = true),
                     message(
-                        mira, listOf(me, jonah), at(9, 41), unread = true, body =
+                        mira, listOf(me, jonah), at(9, 41), unread = true, security = SampleSecurity.miras, body =
                         "Hi Luan,\n\nFinal deck is attached with the updated timeline. We pushed the public launch to " +
                             "December 9, so the new onboarding flow gets one more round of testing.\n\nTwo things before " +
                             "Friday: the pricing tiers on slide 14, and a date for the press embargo.",
@@ -127,8 +128,11 @@ object SampleData {
             item(
                 work, "audit", "Component audit", SplitCategory.PRIMARY, unread = true,
                 messages = listOf(
-                    message(elena, listOf(jonah), daysAgo(1), "Can you look at the menus before the review?"),
-                    message(jonah, listOf(me), at(8, 47), "Two edge cases with focus rings in dark mode, and the menu spacing.", unread = true),
+                    message(
+                        elena, listOf(jonah), daysAgo(1), "Can you look at the menus before the review?",
+                        files = listOf(SampleFile("OpenPGP_0xC49F06A15DE7B813.asc", "application/pgp-keys", 3_180u)),
+                    ),
+                    message(jonah, listOf(me), at(8, 47), "Two edge cases with focus rings in dark mode, and the menu spacing.", unread = true, security = SampleSecurity.jonahs),
                 ),
             ),
             item(
@@ -222,6 +226,38 @@ object SampleData {
         work.id to mapOf("Product" to "#4a86e8", "Needs reply" to "#fb4c2f", "Finance" to "#16a766", "Travel" to "#ffad47"),
     )
 
+    /** The first mail of people the user does not know, which waits for an answer in Gatekeeper. */
+    fun waiting(today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): List<Item> {
+        fun at(days: Long, hour: Int, minute: Int) =
+            today.minusDays(days).atTime(LocalTime.of(hour, minute)).atZone(zone).toInstant().toEpochMilli()
+        fun first(account: Account, id: String, name: String, address: String, subject: String, timestampMs: Long, body: String) = item(
+            account, id, subject, if (account.kind == AccountKind.GMAIL) SplitCategory.PRIMARY else null, unread = true,
+            messages = listOf(message(Person(name, address), listOf(Person("Luan Gjokaj", account.email)), timestampMs, body, unread = true)),
+        )
+        return listOf(
+            first(
+                work, "waiting-talk", "Nora Weiss", "nora.weiss@example.com", "Question about your talk", at(0, 9, 32),
+                "Hi Luan,\n\nI was in the second row on Thursday and had one more question about how you handle offline mail." +
+                    "\n\nWould you have ten minutes next week?\n\nNora",
+            ),
+            first(
+                work, "waiting-booking", "Hotel Aurora", "desk@aurora.example.com", "Your booking in Lisbon", at(0, 8, 15),
+                "Hello,\n\nYour two rooms are booked from December 9 to 12. Breakfast is included." +
+                    "\n\nLet us know when you plan to arrive.",
+            ),
+            first(
+                personal, "waiting-quote", "Studio Delta", "team@delta.example.com", "Quote for the spring campaign", at(0, 7, 50),
+                "Hello,\n\nHere is the quote you asked for on our site. It covers the shoot and two rounds of edits." +
+                    "\n\nIt stays valid until the end of January.",
+            ),
+            first(
+                work, "waiting-leads", "BestPrice Leads", "sales@leads.example.com", "Grow your sales by 300%", at(1, 16, 20),
+                "Hi there,\n\nI noticed your website could be getting a lot more visitors." +
+                    "\n\nCan I send you our price list?",
+            ),
+        )
+    }
+
     /** Each account's blocked senders (12 · Blocked senders). */
     val blocked: Map<String, List<String>> = mapOf(
         work.id to listOf("hello@dealsdaily.co", "news@growthweekly.io"),
@@ -260,6 +296,7 @@ object SampleData {
                 senderAddress = who?.address,
                 snippet = snippet,
                 labels = labels.map(::labelId),
+                recipients = if (own) listOfNotNull(who) else base.row.recipients,
             )
             return Filed(base.copy(row = row), mailbox)
         }
@@ -352,12 +389,14 @@ object SampleData {
             messageCount = messages.size.toUInt(),
             unread = unread,
             starred = starred,
-            labels = listOf("INBOX") + listOfNotNull(category?.labelId) + labels.map(::labelId),
+            labels = listOf("INBOX") + listOfNotNull(category?.let { InboxSplit.of(Mailbox.Split(it)) }?.labelIds?.first()) + labels.map(::labelId),
             participants = messages.map { it.from.name.substringBefore(' ') }.distinct().joinToString(", "),
             loaded = true,
             brandDomain = null,
             authenticity = Authenticity.PASS,
             hasAttachments = attachments,
+            senders = messages.asReversed().map { it.from }.distinctBy { it.address.lowercase() },
+            recipients = (latest.to + latest.cc).distinctBy { it.address.lowercase() },
         )
         return Item(account, row, MailThread(id, messages), category, labels)
     }
@@ -374,6 +413,7 @@ object SampleData {
         unsubscribe: String? = null,
         files: List<SampleFile> = emptyList(),
         unread: Boolean = false,
+        security: MessageSecurity? = null,
     ): MailMessage {
         val id = "<$timestampMs@sample.nimbra>"
         // What the user wrote is the account's own copy (its Sent or Drafts), with no check.
@@ -399,6 +439,7 @@ object SampleData {
             authenticity = if (own) Authenticity.UNKNOWN else Authenticity.PASS,
             ownCopy = own,
             unread = unread,
+            security = security,
         )
     }
 }

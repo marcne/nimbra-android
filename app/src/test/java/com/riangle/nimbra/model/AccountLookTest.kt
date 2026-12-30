@@ -9,6 +9,7 @@ import com.riangle.nimbra.core.Label
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.MailboxEntry
 import com.riangle.nimbra.core.NimbraException
+import com.riangle.nimbra.core.SnoozedThread
 import com.riangle.nimbra.design.engineColor
 import com.riangle.nimbra.design.tint
 import com.riangle.nimbra.engine.MailEngine
@@ -256,7 +257,11 @@ class AccountLookTest {
         model.loadStorage()
         assertEquals(mapOf("g1" to 48_300_000uL, "i1" to 1_200_000uL), model.state.value.settings.accountStorage)
 
+        val snoozes = mapOf("g1" to listOf(SnoozedThread("s1", "g1", 1, true, "Lunch", "Ana", "")))
+        model._state.value = model.state.value.copy(snoozes = snoozes, waitingMessages = mapOf("g1" to 2))
         assertTrue(model.clearAccountMail("g1"))
+        assertEquals("no server has these", snoozes, model.state.value.snoozes)
+        assertEquals(mapOf("g1" to 2), model.state.value.waitingMessages)
         assertTrue("clearAccountMail g1" in engine.base.calls)
         assertEquals(0uL, model.state.value.settings.accountStorage["g1"])
         // The other account keeps its own.
@@ -358,6 +363,20 @@ class AccountLookTest {
         assertEquals(
             listOf(Words.Resource(R.string.backup_imported_add_many, listOf(name, "d@x.com and e@x.com"))),
             importedSentence(name, BackupReview(emptyList(), emptyList(), listOf("d@x.com", "e@x.com")), listed),
+        )
+        assertEquals(
+            listOf(Words.Resource(R.string.backup_imported, listOf(name)), Words.Number(R.plurals.backup_filters_skipped, 2)),
+            importedSentence(name, BackupReview(listOf("a@x.com"), emptyList(), emptyList(), filtersLeftOut = 2u), listed),
+        )
+    }
+
+    @Test fun theReviewSaysTheFiltersAnImportAdds() {
+        val review = BackupReview(listOf("a@x.com"), emptyList(), emptyList())
+        assertEquals(emptyList<Words>(), addedFiltersSentence(review))
+        assertEquals(listOf(Words.Number(R.plurals.backup_replace_filters, 3)), addedFiltersSentence(review.copy(filters = 3u)))
+        assertEquals(
+            listOf(Words.Number(R.plurals.backup_replace_filters, 3), Words.Number(R.plurals.backup_replace_filters_trash, 1)),
+            addedFiltersSentence(review.copy(filters = 3u, trashFilters = 1u)),
         )
     }
 

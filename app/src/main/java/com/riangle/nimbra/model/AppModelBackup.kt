@@ -61,13 +61,22 @@ suspend fun AppModel.importSettingsBackup(pending: PendingBackupImport): BackupR
     val done = engine(null, report = true) { it.importSettingsBackup(pending.bytes) } ?: return@backingUp null
     reloadAccounts()
     loadPreferences()
+    loadTemplates()
     val added = done.added.map { it.lowercase() }.toSet()
     for (account in _state.value.accounts) {
         if (account.email.lowercase() in added) _state.update { it.copy(signedOut = it.signedOut + account.id) }
         loadSignatures(account.id)
     }
     loadNotificationSettings()
-    phoneSettingsIn(pending.bytes)?.let { applyPhoneSettings(phoneSettings().updated(it)) }
+    loadFilters()
+    // The colours picked for avatars come with it.
+    avatarColors.readAgain()
+    phoneSettingsIn(pending.bytes)?.let { kept ->
+        applyPhoneSettings(phoneSettings().updated(kept))
+        // An earlier Nimbra for Android's backup, from before the engine kept the mutes.
+        val muted = PhoneSettings.mutedAddresses(kept)
+        for (account in _state.value.allAccounts) if (account.email.lowercase() in muted) setNotifies(false, account.id)
+    }
     // Its Spaces replace the phone's: the Space it shows opens where it was left, or as a new one does.
     if (done.spaces > 0u) {
         landInSpace()
@@ -78,21 +87,18 @@ suspend fun AppModel.importSettingsBackup(pending: PendingBackupImport): BackupR
 }
 
 /** What this phone keeps itself, as it is now ([PhoneSettings]). */
-internal fun AppModel.phoneSettings(): PhoneSettings {
-    val muted = upkeep.store.muted
-    return PhoneSettings(
-        appearance = device.settings.appearance,
-        themeColors = device.settings.themeColors,
-        swipes = device.settings.swipes,
-        inboxType = device.settings.inboxType,
-        zeroLook = device.settings.zeroLook,
-        accountColors = device.settings.accountColors,
-        contacts = device.settings.contactsOn,
-        usageCounts = device.settings.usageCounts,
-        notificationButtons = upkeep.store.buttons,
-        notifies = _state.value.accounts.associate { it.email.lowercase() to (it.id !in muted) },
-    )
-}
+internal fun AppModel.phoneSettings(): PhoneSettings = PhoneSettings(
+    appearance = device.settings.appearance,
+    themeColors = device.settings.themeColors,
+    swipes = device.settings.swipes,
+    inboxType = device.settings.inboxType,
+    zeroLook = device.settings.zeroLook,
+    accountColors = device.settings.accountColors,
+    contacts = device.settings.contactsOn,
+    usageCounts = device.settings.usageCounts,
+    notificationButtons = upkeep.store.buttons,
+    notificationSound = upkeep.store.sound,
+)
 
 /**
  * Puts [settings] in place through Settings' own setters, so each takes effect at once as if
@@ -111,10 +117,7 @@ internal fun AppModel.applyPhoneSettings(settings: PhoneSettings) {
         val on = button in settings.notificationButtons
         if (on != (button in now.notificationButtons)) setNotificationButton(button, on)
     }
-    for (account in _state.value.accounts) {
-        val notifies = settings.notifies[account.email.lowercase()] ?: continue
-        if (notifies != now.notifies[account.email.lowercase()]) setNotifies(notifies, account.id)
-    }
+    if (settings.notificationSound != now.notificationSound) setNotificationSound(settings.notificationSound)
     if (settings.contacts != now.contacts) setSystemContactsOn(settings.contacts)
 }
 
@@ -179,8 +182,13 @@ internal fun readBackupFile(open: () -> InputStream): ByteArray {
     return bytes
 }
 
+/** What an import does to the templates here, before it is done: they stay, and the file's others are added. */
+fun addedTemplatesSentence(review: BackupReview): List<Words> = buildList {
+    if (review.templates > 0u) add(Words.Number(R.plurals.backup_replace_templates, review.templates.toInt()))
+}
+
 /**
- * What Settings › Backup says after importing, as on the Mac: one sentence or two, each words
+ * What Settings › Backup says after importing, as on the Mac: up to three sentences, each words
  * to show, the addresses in them [listed] as a sentence lists them ("a, b and c").
  */
 fun importedSentence(name: String, review: BackupReview, listed: (List<String>) -> String): List<Words> {
@@ -191,5 +199,13 @@ fun importedSentence(name: String, review: BackupReview, listed: (List<String>) 
         else -> Words.Resource(R.string.backup_imported_add_many, listOf(name, listed(review.missing)))
     }
     if (review.added.isNotEmpty()) sentence += Words.Resource(R.string.backup_sign_in_to, listOf(listed(review.added)))
+    if (review.templatesLeftOut > 0u) sentence += Words.Number(R.plurals.backup_templates_skipped, review.templatesLeftOut.toInt())
+    if (review.filtersLeftOut > 0u) sentence += Words.Number(R.plurals.backup_filters_skipped, review.filtersLeftOut.toInt())
     return sentence
+}
+
+/** What an import does to the filters here, before it is done: nothing it replaces, only what it adds, and how much of that throws mail away. */
+fun addedFiltersSentence(review: BackupReview): List<Words> = buildList {
+    if (review.filters > 0u) add(Words.Number(R.plurals.backup_replace_filters, review.filters.toInt()))
+    if (review.trashFilters > 0u) add(Words.Number(R.plurals.backup_replace_filters_trash, review.trashFilters.toInt()))
 }

@@ -1,11 +1,11 @@
 package com.riangle.nimbra.model
 
 import com.riangle.nimbra.R
-import com.riangle.nimbra.core.ScheduledSend
 import com.riangle.nimbra.core.SendLaterTime
 import com.riangle.nimbra.core.SendOutcome
 import com.riangle.nimbra.engine.MailError
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 // Sending, as the Mac sends (iOS: AppModel+Sending.swift): Send keeps the message on the
 // device (`queueSend`) and holds it for the undo time from Preferences, with Undo in the
@@ -20,29 +20,52 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Sends the composer's message: checked and kept by the engine, then held for the undo time.
- * What the engine refuses (no recipient, too large) stays in the composer as a notice.
+ * What the engine refuses (no recipient, too large) stays in the composer as a notice, and what
+ * cannot be signed or encrypted as it asks as a card ([sealable]). [without] is what the person
+ * allowed this sending to go without.
  */
-suspend fun AppModel.send(composer: Composer) {
+suspend fun AppModel.send(composer: Composer, without: SendWithout? = null) {
     if (composer.isSending) return
     composer.isSending = true
     draftSaves.remove(composer.id)?.cancel()
+    composer.wentAtItsTime = false
+    // Whatever becomes of this, it must not go to someone taken out.
+    if (composer.hasLostRecipient) takeOffSchedule(composer)
     // A draft save that is out finishes first: sending uses that draft up.
     while (composer.isSaving) composeSleep(100)
-    val account = composer.from
-    pickUpUnsent(account)
-    val message = composer.outgoing
-    val draftId = composer.draftId
-    val send = try {
-        val host = host ?: throw MailError.NotFound
-        host.call { it.queueSend(account, message, draftId) }
-    } catch (error: MailError) {
+    // That save found it had gone at its time, and says so: it is not sent again unasked.
+    if (composer.wentAtItsTime) {
         composer.isSending = false
-        composer.notice = refusal(error, account)
         return
     }
+    composer.block = null
+    pickUpUnsent(composer.from)
+    val (account, message) = sealable(composer, sendAtMs = null, without) ?: run {
+        composer.isSending = false
+        return
+    }
+    val draftId = composer.draftId
+    var tookOff = false
+    val send = try {
+        usingDraft(account, draftId, composer.isScheduled) { engine, scheduled ->
+            scheduled?.let {
+                engine.cancelScheduled(account, it)
+                tookOff = true
+            }
+            engine.queueSend(account, message, draftId)
+        }
+    } catch (error: MailError) {
+        composer.isSending = false
+        if (tookOff) putBackOnSchedule(composer)
+        refused(error, composer, account, sendAtMs = null, without)
+        return
+    } ?: return sentAtItsTime(composer)
     if (_state.value.composer?.id == composer.id) _state.update { it.copy(composer = null) }
+    composer.scheduledAt = null
+    if (tookOff) work.launch { loadScheduled(account) }
     // Sending uses the draft up; after Undo send, its next save follows it again.
     draftId?.let { forgetDraft(it) }
+    forgetHeld(composer)
     val item = OutboxItem(send, composer)
     _state.update { it.copy(outbox = it.outbox + item) }
     val start = now()
@@ -54,8 +77,21 @@ suspend fun AppModel.send(composer: Composer) {
     deliver(item.id)
 }
 
+/** Its draft was scheduled and went at its time while it was open: it is not sent again unless the person asks. */
+internal fun AppModel.sentAtItsTime(composer: Composer) {
+    composer.isSending = false
+    composer.wentAtItsTime = true
+    composer.scheduledAt = null
+    composer.isOffSchedule = false
+    composer.listedRecipients = emptySet()
+    composer.draftId?.let(::forgetDraft)
+    composer.draftId = null
+    composer.listedAs = null
+    composer.notice = Words.Resource(R.string.draft_sent_elsewhere)
+}
+
 /** What the composer says when the engine would not take the message. */
-private fun AppModel.refusal(error: MailError, accountId: String): Words = when (error) {
+internal fun AppModel.refusal(error: MailError, accountId: String): Words = when (error) {
     is MailError.Invalid -> Words.Verbatim(error.reason)
     is MailError.Failed -> Words.Verbatim(error.reason)
     else -> {
@@ -149,6 +185,7 @@ internal suspend fun AppModel.doneAfterAnswer(composer: Composer) {
 private fun AppModel.presentAgain(composer: Composer) {
     val open = _state.value.composer
     if (open != null && open.id != composer.id) close(open)
+    composer.isClosed = false
     _state.update { it.copy(composer = composer) }
 }
 
@@ -207,39 +244,57 @@ val AppModel.sendLaterTimes: List<SendLaterTime> get() = functions.sendLaterTime
 
 /**
  * Send later: saves the draft and keeps it for [atMs]. Nimbra sends it when it next runs at or
- * after that time. False (with a notice in the composer) when it could not.
+ * after that time. False (with a notice or a card in the composer) when it could not.
  */
-suspend fun AppModel.scheduleSend(composer: Composer, atMs: Long): Boolean {
+suspend fun AppModel.scheduleSend(composer: Composer, atMs: Long, without: SendWithout? = null): Boolean {
     if (composer.isSending) return false
     composer.isSending = true
     draftSaves.remove(composer.id)?.cancel()
+    composer.wentAtItsTime = false
+    // Whatever becomes of this, it must not go to someone taken out.
+    if (composer.hasLostRecipient) takeOffSchedule(composer)
     while (composer.isSaving) composeSleep(100)
-    val account = composer.from
-    val message = composer.outgoing
+    if (composer.wentAtItsTime) {
+        composer.isSending = false
+        return false
+    }
+    composer.block = null
+    val (account, message) = sealable(composer, atMs, without) ?: run {
+        composer.isSending = false
+        return false
+    }
     val draftId = composer.draftId
     val scheduled = try {
-        val host = host ?: throw MailError.NotFound
-        host.call { it.scheduleSend(account, message, draftId, atMs) }
+        usingDraft(account, draftId, composer.isScheduled) { engine, scheduled ->
+            val schedule = { engine.scheduleSend(account, message, draftId, atMs) }
+            if (scheduled == null) schedule() else engine.replacingSchedule(account, scheduled, schedule)
+        }
     } catch (error: MailError) {
         composer.isSending = false
-        composer.notice = refusal(error, account)
+        refused(error, composer, account, atMs, without)
+        return false
+    }
+    if (scheduled == null) {
+        sentAtItsTime(composer)
         return false
     }
     reached(account)
+    composer.scheduledAt = null
     if (_state.value.composer?.id == composer.id) _state.update { it.copy(composer = null) }
+    forgetHeld(composer)
+    forgetScheduledDraft(account, scheduled.draftId)
     loadScheduled(account)
     show(Toast(Toast.What.Scheduled(scheduled.atMs)))
     return true
 }
 
-/** Takes a message off the Send later list; its draft stays in Drafts. */
-suspend fun AppModel.cancelScheduled(scheduled: ScheduledSend, accountId: String) {
-    val draft = scheduled.draftId
-    engine(accountId, report = true) { it.cancelScheduled(accountId, draft) }
-    loadScheduled(accountId)
-}
-
 internal suspend fun AppModel.loadScheduled(accountId: String) {
     val list = engine(accountId) { it.scheduledSends(accountId) } ?: return
-    _state.update { it.copy(scheduledSends = it.scheduledSends + (accountId to list)) }
+    val listed = list.map { ScheduledKey(accountId, it.draftId) }.toSet()
+    _state.update { state ->
+        state.copy(
+            scheduledSends = state.scheduledSends + (accountId to list),
+            scheduledDrafts = state.scheduledDrafts.filterKeys { it.accountId != accountId || it in listed },
+        )
+    }
 }

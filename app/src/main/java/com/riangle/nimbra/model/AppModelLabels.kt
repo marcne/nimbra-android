@@ -26,17 +26,15 @@ fun AppState.labels(accountId: String?): List<MailLabel> {
 /** The labels a thread has, by id. */
 fun AppState.labelIds(key: ThreadKey): Set<String> {
     val on = row(key)?.labels.orEmpty().toSet()
-    return labels(key.accountId).map { it.id }.filter { it in on }.toSet()
+    return labelsFor(key).map { it.id }.filter { it in on }.toSet()
 }
 
 /** The account's labels fetched again, then its list of mailboxes. Network. */
 suspend fun AppModel.refreshLabels(accountId: String) {
-    val boxes = engine(accountId) { engine ->
-        engine.labels(accountId)
-        engine.mailboxes(accountId)
-    } ?: return
+    val (labels, boxes) = engine(accountId) { engine -> engine.labels(accountId) to engine.mailboxes(accountId) } ?: return
     reached(accountId)
-    _state.update { it.copy(mailboxes = it.mailboxes + (accountId to boxes)) }
+    val shared = SharedFolder.of(labels)
+    _state.update { it.copy(mailboxes = it.mailboxes + (accountId to boxes), sharedFolders = it.sharedFolders + (accountId to shared)) }
 }
 
 /**
@@ -113,17 +111,18 @@ suspend fun AppModel.toggleLabel(label: MailLabel, key: ThreadKey) {
 
 /**
  * Move to a label: the label added and, from an inbox (the account's, a Split Inbox category,
- * All inboxes), out of it. Network.
+ * All inboxes) or Gatekeeper, out of it. Network.
  */
 suspend fun AppModel.move(key: ThreadKey, label: MailLabel) {
     val from = _state.value.source(key)
     val before = _state.value
     changeRow(key) { row -> if (label.id in row.labels) row else row.copy(labels = row.labels + label.id) }
     if (from.isInboxLike) removeFromInboxes(key)
-    if (engine(key.accountId, report = true) { it.moveToLabel(key.accountId, key.threadId, label.id, from) } == null) {
-        putBack(before)
-        return
-    }
+    val moved = engine(key.accountId, report = true) { it.moveToLabel(key.accountId, key.threadId, label.id, from) } != null
+    if (!moved) putBack(before)
+    // It waited in Gatekeeper: gone from there once moved, else it still waits, as it was.
+    if (before.waitingRow(key) != null) loadWaiting()
+    if (!moved) return
     reached(key.accountId)
     // Moved out of the inbox: its notification goes too.
     if (from.isInboxLike) withdrawNotifications(setOf(key))
@@ -147,25 +146,32 @@ fun AppModel.deleteLabelConfirmed(label: MailLabel, accountId: String) {
 
 /**
  * The mailbox a thread is shown from, as the engine wants it for a move: an inbox when one
- * lists it, else the first listing of its account that has it, else All Mail.
+ * lists it or it waits in Gatekeeper, else the first listing of its account that has it, else
+ * All Mail.
  */
 fun AppState.source(key: ThreadKey): Mailbox {
+    // On the server, what waits is in the inbox: only the lists leave it out.
+    if (waitingRow(key) != null) return Mailbox.Inbox
     val holding = listings.filter { (listing, value) ->
         value.threads.any { it.id == key.threadId && (it.accountId ?: listing.accountId) == key.accountId }
     }.keys
-    if (holding.any { it.mailbox.isInboxLike }) return Mailbox.Inbox
-    return holding.firstOrNull { it.accountId == key.accountId }?.mailbox ?: Mailbox.AllMail
+    // A shared mailbox's Inbox is an inbox to the engine, which acts within that mailbox.
+    if (holding.any { actsAs(it).isInboxLike }) return Mailbox.Inbox
+    return holding.firstOrNull { it.accountId == key.accountId }?.let(::actsAs) ?: Mailbox.AllMail
 }
 
-/** Takes a thread out of the account's inboxes and All inboxes (a move, Done). */
+/** Takes a thread out of the account's inboxes, All inboxes and Gatekeeper (a move). */
 internal fun AppModel.removeFromInboxes(key: ThreadKey) = _state.update { state ->
-    state.copy(listings = state.listings.mapValues { (listing, value) ->
-        if ((listing.accountId == key.accountId || listing.isEveryAccount) && listing.mailbox.isInboxLike) {
-            value.copy(threads = value.threads.filterNot { it.isThread(key, listing) })
-        } else {
-            value
-        }
-    })
+    state.copy(
+        listings = state.listings.mapValues { (listing, value) ->
+            if ((listing.accountId == key.accountId || listing.isEveryAccount) && state.actsAs(listing).isInboxLike) {
+                value.copy(threads = value.threads.filterNot { it.isThread(key, listing) })
+            } else {
+                value
+            }
+        },
+        waitingMail = state.waitingMail.filterNot { it.waitingKey == key },
+    )
 }
 
 /** Takes a thread out of every listing, Search's results and the open thread (blocked, its mail elsewhere now). */
@@ -179,6 +185,7 @@ internal fun AppModel.changeRow(key: ThreadKey, change: (ThreadRow) -> ThreadRow
             else value.copy(threads = value.threads.map { if (it.isThread(key, listing)) change(it) else it })
         },
         search = state.search.copy(results = state.search.results.map { if (it.isThread(key, null)) change(it) else it }),
+        waitingMail = if (state.waitingRow(key) == null) state.waitingMail else state.waitingMail.map { if (it.waitingKey == key) change(it) else it },
         opened = state.opened[key]?.let { state.opened + (key to it.copy(row = change(it.row))) } ?: state.opened,
     )
 }

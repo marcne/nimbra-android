@@ -9,10 +9,6 @@
     <string name="use_another_address">Použít jinou adresu</string>
     <string name="private_by_default">Soukromé už od začátku. Žádné reklamy, žádné sledování.</string>
     <string name="inbox">Doručená pošta</string>
-    <string name="split_primary">Primární</string>
-    <string name="split_updates">Aktualizace</string>
-    <string name="split_promotions">Promo akce</string>
-    <string name="split_social">Sociální sítě</string>
     <string name="yesterday">Včera</string>
     <string name="unread">Nepřečtené</string>
     <string name="unknown_sender">Neznámý odesílatel</string>
@@ -37,4 +33,6 @@
     <string name="sign_in_microsoft_not_set_up">Přihlášení přes Microsoft není v tomto sestavení Nimbry nastavené.</string>
     <string name="sign_in_page_failed">Přihlašovací stránku nešlo otevřít. Zkus to znovu.</string>
     <string name="still_opening">Nimbra se ještě otevírá. Zkus to znovu.</string>
+    <!-- The quiet notification Android shows while a push wakes Nimbra to check (Android 10 and 11). -->
+    <string name="push_checking">Kontrola pošty…</string>
 </resources>

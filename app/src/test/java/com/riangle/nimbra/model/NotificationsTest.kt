@@ -1,18 +1,23 @@
 package com.riangle.nimbra.model
 
 import com.riangle.nimbra.background.MailNotification
-import com.riangle.nimbra.background.NotificationButton
 import com.riangle.nimbra.background.NoteText
+import com.riangle.nimbra.background.NotificationButton
 import com.riangle.nimbra.background.NotificationId
 import com.riangle.nimbra.background.NotificationPermission
 import com.riangle.nimbra.background.NotificationResponder
+import com.riangle.nimbra.core.EncryptionState
+import com.riangle.nimbra.core.MailThread
 import com.riangle.nimbra.core.Mailbox
+import com.riangle.nimbra.core.MessageSecurity
 import com.riangle.nimbra.core.NimbraException
+import com.riangle.nimbra.core.SecurityScheme
 import com.riangle.nimbra.core.SyncResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,6 +91,52 @@ class NotificationsTest {
         assertTrue("check g1 c2" in engine.base.calls)
     }
 
+    @Test fun whatWasDecryptedNeverShowsInANotification() = runTest {
+        val engine = NotifyEngine(FakeEngine(listOf(gmail)))
+        val (model, notifier) = signedIn(engine, this)
+        model.checkForNewMail(canAsk = true)
+        val sealed = FakeEngine.message("m1").copy(security = MessageSecurity(SecurityScheme.OPEN_PGP, null, EncryptionState.DECRYPTED, false))
+        engine.base.kept["a"] = MailThread("a", listOf(sealed))
+        engine.base.kept["b"] = MailThread("b", listOf(FakeEngine.message("m2").copy(protectedSubject = "Offer")))
+        engine.base.kept["c"] = MailThread("c", listOf(FakeEngine.message("m3")))
+        engine.changes["g1"] = NotifyEngine.news(listOf("a", "b", "c"), unread = listOf("a", "b", "c"))
+        model.checkForNewMail(canAsk = true)
+        val shown = notifier.shown.associateBy { it.thread }
+        assertEquals(NoteText.EncryptedMessage, shown["a"]!!.body)
+        assertEquals("", shown["a"]!!.subtitle)
+        assertEquals(NoteText.EncryptedMessage, shown["b"]!!.body)
+        assertTrue(shown["c"]!!.body is NoteText.Verbatim)
+        // A thread that cannot be looked at says no more than one that is encrypted.
+        engine.base.failing["cachedThread"] = NimbraException.Failed("no")
+        engine.changes["g1"] = NotifyEngine.news(listOf("d"), unread = listOf("d"))
+        model.checkForNewMail(canAsk = true)
+        assertEquals(NoteText.EncryptedMessage, notifier.shown.last().body)
+    }
+
+    @Test fun anEncryptedSnoozeComesBackWithoutItsSubject() = runTest {
+        val engine = NotifyEngine(FakeEngine(listOf(gmail)))
+        val sealed = FakeEngine.message("m1").copy(security = MessageSecurity(SecurityScheme.OPEN_PGP, null, EncryptionState.DECRYPTED, false))
+        engine.base.kept["a"] = MailThread("a", listOf(sealed))
+        engine.base.snoozedThreads["g1"] = listOf(NotifyEngine.snoozed("a", "g1", 1_800_000_000_000 + 3_600_000))
+        val (model, notifier) = signedIn(engine, this)
+        model.scheduleSnoozeReturns()
+        val back = notifier.pending.values.single()
+        assertEquals(NoteText.BackFromSnooze, back.title)
+        assertEquals(NoteText.EncryptedMessage, back.body)
+    }
+
+    @Test fun aSnoozeNotKeptHereNamesItsSenderNotItsSubject() = runTest {
+        val engine = NotifyEngine(FakeEngine(listOf(gmail)))
+        engine.base.kept["b"] = MailThread("b", listOf(FakeEngine.message("m2")))
+        engine.base.snoozedThreads["g1"] = listOf("a", "b").map { NotifyEngine.snoozed(it, "g1", 1_800_000_000_000 + 3_600_000) }
+        val (model, notifier) = signedIn(engine, this)
+        model.scheduleSnoozeReturns()
+        val back = notifier.pending.values.associateBy { it.thread }
+        // Its messages are gone, so its subject may be one that was decrypted.
+        assertEquals(NoteText.Verbatim("Ben"), back["a"]!!.body)
+        assertEquals(NoteText.Verbatim("Subject b"), back["b"]!!.body)
+    }
+
     @Test fun soundFollowsPreferencesAndAnAccountCanBeSwitchedOff() = runTest {
         val engine = NotifyEngine(FakeEngine(listOf(gmail)))
         engine.settings = engine.settings.copy(notificationSound = false)
@@ -96,7 +147,7 @@ class NotificationsTest {
 
         model.setNotifies(false, "g1")
         assertFalse(model.state.value.notifies("g1"))
-        assertEquals(setOf("g1"), model.upkeep.store.muted)
+        assertTrue("mute g1 true" in engine.base.calls)
         engine.changes["g1"] = NotifyEngine.news(listOf("b"))
         model.checkForNewMail(canAsk = true)
         assertEquals(1, notifier.shown.size)
@@ -303,16 +354,56 @@ class NotificationsTest {
         assertTrue(model.upkeep.store.scheduledReturns.isEmpty())
     }
 
+    @Test fun theMutesKeptOnThePhoneMoveToTheEngineOnce() = runTest {
+        val engine = NotifyEngine(FakeEngine(listOf(gmail, imap)))
+        val model = notifyingModel(engine, this)
+        val store = model.upkeep.store
+        store.keptMutes = setOf("i1", "gone")
+        model.start()
+        assertNull(store.keptMutes)
+        assertEquals(listOf("mute i1 true"), engine.base.calls.filter { it.startsWith("mute") })
+        assertFalse(model.state.value.notifies("i1"))
+        assertTrue(model.state.value.notifies("g1"))
+        // Unmuted since: never muted again from the phone's old list.
+        model.setNotifies(true, "i1")
+        model.reloadAccounts()
+        assertTrue(model.state.value.notifies("i1"))
+    }
+
+    @Test fun aMuteTheEngineCouldNotTakeWaitsForTheNextStart() = runTest {
+        val engine = NotifyEngine(FakeEngine(listOf(gmail, imap)))
+        engine.base.failing["mute"] = NimbraException.Failed("Disk full")
+        val model = notifyingModel(engine, this)
+        model.upkeep.store.keptMutes = setOf("i1")
+        model.start()
+        assertEquals(setOf("i1"), model.upkeep.store.keptMutes)
+        engine.base.failing.clear()
+        model.reloadAccounts()
+        assertNull(model.upkeep.store.keptMutes)
+        assertFalse(model.state.value.notifies("i1"))
+    }
+
+    @Test fun aRefusedMuteGoesBackAndSaysWhy() = runTest {
+        val engine = NotifyEngine(FakeEngine(listOf(gmail)))
+        val (model, _) = signedIn(engine, this)
+        engine.base.fail("mute", NimbraException.Failed("Disk full"))
+        model.setNotifies(false, "g1")
+        assertTrue(model.state.value.notifies("g1"))
+        assertNotNull(model.state.value.alert)
+    }
+
     @Test fun removingAnAccountForgetsItsNotifications() = runTest {
         val engine = NotifyEngine(FakeEngine(listOf(gmail, imap)))
         val (model, _) = signedIn(engine, this)
         val store = model.upkeep.store
         store.setCursor("c9", "i1")
-        store.muted = setOf("i1", "g1")
+        store.keptMutes = setOf("i1", "g1")
         store.scheduledReturns = setOf("acct:i1:a", "acct:g1:b")
         model.removeAccountNow("i1")
         assertNull(store.cursor("i1"))
-        assertEquals(setOf("g1"), store.muted)
+        // The other's mute is the engine's by now.
+        assertNull(store.keptMutes)
+        assertEquals(listOf("mute g1 true"), engine.base.calls.filter { it.startsWith("mute") })
         assertEquals(setOf("acct:g1:b"), store.scheduledReturns)
     }
 

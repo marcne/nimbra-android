@@ -8,9 +8,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * What the app keeps about notifications on this device, in its own preferences (iOS:
  * `NotificationStore.swift`). No mail in it: account ids and the engine's opaque cursors.
  *
- * The per-account switches live here, not in the engine: `Preferences` has one switch for
- * every account. An account whose switch is off still has its changes checked, so turning it
- * back on does not bring a backlog of notifications. [preferences] null keeps it all in
+ * Which accounts are muted is the engine's (`muteAccount`); a muted one still has its changes
+ * checked, so turning it back on does not bring a backlog of notifications. [preferences] null keeps it all in
  * memory (the demo, tests).
  */
 class NotificationStore(private val preferences: SharedPreferences? = null) {
@@ -22,10 +21,13 @@ class NotificationStore(private val preferences: SharedPreferences? = null) {
      */
     val checking = AtomicBoolean(false)
 
-    /** Accounts whose new mail does not notify. */
-    var muted: Set<String>
-        get() = strings(MUTED)
-        set(value) = put(MUTED, value)
+    /**
+     * The accounts muted before the engine kept them (up to Nimbra 0.1 on core 0.1.117): moved
+     * into it once (`adoptKeptMutes`), then null, and never written again.
+     */
+    var keptMutes: Set<String>?
+        get() = strings(MUTED).takeIf { it.isNotEmpty() }
+        set(value) = put(MUTED, value?.takeIf { it.isNotEmpty() })
 
     /** 16 · Ask was shown once (turned on or "Not now"): it does not come back by itself. */
     var asked: Boolean
@@ -62,6 +64,23 @@ class NotificationStore(private val preferences: SharedPreferences? = null) {
             ?: NotificationButton.standard
         set(value) = put(BUTTONS, value.joinToString(",") { it.saved })
 
+    /** The notification sound chosen in Settings, Nimbra's chime until one is. */
+    var sound: NotificationSound
+        get() = NotificationSound.of(string(SOUND))
+        set(value) = put(SOUND, value.saved)
+
+    /**
+     * The Send later messages held back that the person was told of in the app, and those a
+     * notification was shown for (AppModelHeldSends): ids and times, nothing of the messages.
+     */
+    var toldHeldSends: Set<String>
+        get() = strings(HELD_TOLD)
+        set(value) = put(HELD_TOLD, value)
+
+    var notifiedHeldSends: Set<String>
+        get() = strings(HELD_NOTIFIED)
+        set(value) = put(HELD_NOTIFIED, value)
+
     /** Where `check_for_changes` reads from next for an account. */
     fun cursor(account: String): String? = string(CURSOR + account)
 
@@ -70,7 +89,7 @@ class NotificationStore(private val preferences: SharedPreferences? = null) {
     /** An account removed from the device: nothing of it stays. */
     fun forget(account: String) {
         setCursor(null, account)
-        muted = muted - account
+        keptMutes = keptMutes?.minus(account)
         val its = NotificationId.group(account) + ":"
         scheduledReturns = scheduledReturns.filterNot { it.startsWith(its) }.toSet()
     }
@@ -113,7 +132,10 @@ class NotificationStore(private val preferences: SharedPreferences? = null) {
         private const val CURSOR = "cursor."
         private const val SCHEDULED = "scheduledReturns"
         private const val PENDING = "pendingReturns"
+        private const val HELD_TOLD = "heldSendsTold"
+        private const val HELD_NOTIFIED = "heldSendsNotified"
         private const val BUTTONS = "buttons"
+        private const val SOUND = "sound"
 
         @Volatile private var live: NotificationStore? = null
 

@@ -9,10 +9,6 @@
     <string name="use_another_address">Gebruik een ander adres</string>
     <string name="private_by_default">Standaard privé. Geen advertenties, geen tracking.</string>
     <string name="inbox">Inbox</string>
-    <string name="split_primary">Primair</string>
-    <string name="split_updates">Updates</string>
-    <string name="split_promotions">Reclame</string>
-    <string name="split_social">Sociaal</string>
     <string name="yesterday">Gisteren</string>
     <string name="unread">Ongelezen</string>
     <string name="unknown_sender">Onbekende afzender</string>
@@ -37,4 +33,6 @@
     <string name="sign_in_microsoft_not_set_up">Inloggen met Microsoft is niet ingesteld in deze versie van Nimbra.</string>
     <string name="sign_in_page_failed">De inlogpagina kon niet worden geopend. Probeer het opnieuw.</string>
     <string name="still_opening">Nimbra wordt nog geopend. Probeer het opnieuw.</string>
+    <!-- The quiet notification Android shows while a push wakes Nimbra to check (Android 10 and 11). -->
+    <string name="push_checking">E-mail ophalen…</string>
 </resources>

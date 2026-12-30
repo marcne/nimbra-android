@@ -3,17 +3,20 @@ package com.riangle.nimbra.features.thread
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -51,19 +56,21 @@ import androidx.compose.ui.unit.dp
 import com.riangle.nimbra.R
 import com.riangle.nimbra.core.AttachmentInfo
 import com.riangle.nimbra.core.BlockKind
+import com.riangle.nimbra.core.EncryptionState
 import com.riangle.nimbra.core.MailMessage
-import com.riangle.nimbra.model.RelatedMail
 import com.riangle.nimbra.design.AttachmentPill
-import com.riangle.nimbra.design.SenderAvatar
 import com.riangle.nimbra.design.Icon
 import com.riangle.nimbra.design.LoadingLines
 import com.riangle.nimbra.design.NimbraIcon
 import com.riangle.nimbra.design.NimbraTextStyle
 import com.riangle.nimbra.design.NimbraTheme
+import com.riangle.nimbra.design.PillButton
+import com.riangle.nimbra.design.SenderAvatar
 import com.riangle.nimbra.features.thread.web.MailDocument
 import com.riangle.nimbra.features.thread.web.MailWebView
 import com.riangle.nimbra.model.ImagesSource
 import com.riangle.nimbra.model.MailDate
+import com.riangle.nimbra.model.RelatedMail
 import com.riangle.nimbra.model.firstName
 import com.riangle.nimbra.model.hasNoContent
 import com.riangle.nimbra.model.preview
@@ -86,6 +93,8 @@ data class MessageReading(
     val readerLoadsImages: Boolean = false,
     /** Settings' Show images in reader mode, which the conversation may show otherwise. */
     val readerImagesSetting: Boolean = true,
+    /** The files come before the text (Settings › Show attachments). */
+    val attachmentsAbove: Boolean = false,
 )
 
 /** What a message's parts do: fetch an image, follow a link, load images, open or share a file. */
@@ -101,8 +110,22 @@ class MessageActions(
     val isOwn: (String) -> Boolean,
     /** Find related about a person on the message ([RelatedMail.From] or [RelatedMail.With]), in the thread's account. */
     val findRelated: (RelatedMail, String) -> Unit,
+    /** Picks the colour behind the sender's initials; null while a picture shows for them instead. */
+    val avatarColor: (MailMessage) -> (() -> Unit)? = { null },
+    /** Copies the message's Nimbra link; null when it has none. */
+    val copyLink: (MailMessage) -> (() -> Unit)? = { null },
     /** Show images, or Hide images, for the conversation in the reader. */
     val flipReaderImages: () -> Unit = {},
+    /** What a message's seal means. */
+    val showSecurity: (MailMessage) -> Unit = {},
+    /** The key a message was signed with, in Settings, to compare. */
+    val compareKey: (String) -> Unit = {},
+    /** The account's Security in Settings, for a message that is locked. */
+    val openAccountSecurity: () -> Unit = {},
+    /** Whether an attachment is an OpenPGP key, and whether to offer Add key for it. */
+    val isKey: (AttachmentInfo) -> Boolean = { false },
+    val offersKey: (AttachmentInfo) -> Boolean = { false },
+    val addKey: (AttachmentInfo) -> Unit = {},
 )
 
 /**
@@ -131,7 +154,7 @@ fun MessageView(
     var showsDetails by remember { mutableStateOf(false) }
     var wasOpen by remember { mutableStateOf(isOpen) }
     var htmlIsReady by remember { mutableStateOf(false) }
-    val showsHtml = reading.showsOriginal && message.html != null
+    val showsHtml = reading.showsOriginal && message.html != null && message.security?.encryption != EncryptionState.LOCKED
     val bodyIsReady = !showsHtml || htmlIsReady
     LaunchedEffect(isOpen) { if (isOpen) wasOpen = true }
     // A mail view that never says it drew still shows, after a while.
@@ -162,9 +185,16 @@ fun MessageView(
                     .then(if (shown) Modifier else Modifier.clearAndSetSemantics {}),
             ) {
                 AnimatedVisibility(showsDetails, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    Column(Modifier.padding(top = 14.dp)) { MessageDetails(message, actions.isOwn, actions.findRelated) }
+                    Column(Modifier.padding(top = 14.dp)) { MessageDetails(message, actions.isOwn, actions.findRelated, actions.avatarColor, actions.copyLink) }
                 }
                 Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    message.security?.let { security ->
+                        MessageSeals(security, open = { actions.showSecurity(message) })
+                        val signer = security.signature?.signer
+                        if (security.signerKeyChanged && signer != null) {
+                            ChangedKeyNotice(signer.addresses.firstOrNull() ?: message.from.address) { actions.compareKey(signer.fingerprint) }
+                        }
+                    }
                     BodyParts(message, reading, actions, downloading) { htmlIsReady = true }
                 }
             }
@@ -173,7 +203,7 @@ fun MessageView(
 }
 
 @Composable
-private fun BodyParts(message: MailMessage, reading: MessageReading, actions: MessageActions, downloading: Set<String>, ready: () -> Unit) {
+private fun ColumnScope.BodyParts(message: MailMessage, reading: MessageReading, actions: MessageActions, downloading: Set<String>, ready: () -> Unit) {
     val colors = NimbraTheme.colors
     val html = message.html
     val readerHasImages = message.blocks.any { it.kind is BlockKind.Image }
@@ -199,7 +229,11 @@ private fun BodyParts(message: MailMessage, reading: MessageReading, actions: Me
             always = { actions.alwaysLoad(it, message) },
         )
     }
+    if (reading.attachmentsAbove) MessageFiles(message.attachments, actions, downloading, above = true)
+    val locked = message.security?.takeIf { it.encryption == EncryptionState.LOCKED }
     when {
+        // Nothing of it can be read: why, never an empty message.
+        locked != null -> LockedNotice(locked.scheme, actions.openAccountSecurity)
         reading.showsOriginal && html != null -> MailWebView(
             html = html,
             images = reading.loadsImages,
@@ -225,14 +259,42 @@ private fun BodyParts(message: MailMessage, reading: MessageReading, actions: Me
             Text(message.text, style = NimbraTextStyle.Reading.style.scaled(reading.textScale), color = colors.textSecondary)
         }
     }
-    for (file in message.attachments) {
+    if (!reading.attachmentsAbove) MessageFiles(message.attachments, actions, downloading)
+}
+
+/** How many files show above a message's text before the rest fold behind "+3 more". */
+internal const val FILES_ABOVE = 2
+
+/** The files a message shows above its text ([above]) or below it, and how many are folded away. */
+internal fun shownFiles(count: Int, above: Boolean, all: Boolean): Int =
+    if (!above || all || count <= FILES_ABOVE) count else FILES_ABOVE
+
+/**
+ * A message's files. [above] its text, only the first few until the rest are asked for, so the
+ * text is not pushed off the screen.
+ */
+@Composable
+private fun ColumnScope.MessageFiles(files: List<AttachmentInfo>, actions: MessageActions, downloading: Set<String>, above: Boolean = false) {
+    var all by rememberSaveable { mutableStateOf(false) }
+    val shown = shownFiles(files.size, above, all)
+    for (file in files.take(shown)) {
         AttachmentChip(
             attachment = file,
             downloading = file.attachmentId in downloading,
             open = { actions.openFile(file) },
             share = { actions.shareFile(file) },
             addToCalendar = { actions.addToCalendar(file) },
+            isKey = actions.isKey(file),
         )
+        if (actions.offersKey(file)) AttachedKeyNotice(enabled = file.attachmentId !in downloading) { actions.addKey(file) }
+    }
+    val rest = files.size - shown
+    if (rest > 0) {
+        val label = pluralStringResource(R.plurals.more_files_label, rest, rest)
+        PillButton(
+            stringResource(R.string.more_files, rest.toString()), accent = false,
+            modifier = Modifier.semantics { contentDescription = label },
+        ) { all = true }
     }
 }
 
@@ -287,12 +349,14 @@ private fun Header(
                     color = if (isOpen) colors.textPrimary else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.graphicsLayer {
+                    // A long name leaves the Draft chip its room.
+                    modifier = Modifier.then(if (message.draft) Modifier.weight(1f, fill = false) else Modifier).graphicsLayer {
                         scaleX = lineScale
                         scaleY = lineScale
                         transformOrigin = TransformOrigin(0f, 0.5f)
                     },
                 )
+                if (message.draft) DraftChip()
                 if (!isOpen) {
                     Text(
                         message.preview,
@@ -327,6 +391,19 @@ private fun Header(
             if (toggle != null) FoldMark(isOpen)
         }
     }
+}
+
+/** Beside the name on a message that was written but never sent, as the Mac marks it. */
+@Composable
+private fun DraftChip() {
+    val colors = NimbraTheme.colors
+    Text(
+        stringResource(R.string.draft),
+        style = NimbraTextStyle.Caption.style,
+        color = colors.accent,
+        maxLines = 1,
+        modifier = Modifier.background(colors.surfaceSelected, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }
 
 /** "to …": shows or hides the details card, with its own arrow (apart from folding). */

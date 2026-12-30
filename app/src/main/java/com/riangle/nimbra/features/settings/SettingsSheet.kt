@@ -3,16 +3,19 @@ package com.riangle.nimbra.features.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import com.riangle.nimbra.app.regular.ComposeSheet
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import com.riangle.nimbra.design.SheetLeading
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -26,13 +29,19 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.riangle.nimbra.app.regular.ComposeSheet
 import com.riangle.nimbra.design.NimbraTheme
 import com.riangle.nimbra.features.blocking.BlockedSendersScreen
+import com.riangle.nimbra.features.filters.FilterFormScreen
+import com.riangle.nimbra.features.filters.FiltersScreen
 import com.riangle.nimbra.model.AppModel
 import com.riangle.nimbra.model.AppState
+import com.riangle.nimbra.model.loadFilters
+import com.riangle.nimbra.model.SampleSecurity
 import com.riangle.nimbra.model.SettingsOpening
 import com.riangle.nimbra.model.addAccountFromSettings
 import com.riangle.nimbra.model.closeSettings
+import com.riangle.nimbra.model.loadKeyBook
 import com.riangle.nimbra.model.sendNewMessagesFrom
 import com.riangle.nimbra.model.setPreference
 import com.riangle.nimbra.model.setSwipes
@@ -52,13 +61,31 @@ sealed interface SettingsPage {
     @Serializable data class Addresses(val accountId: String) : SettingsPage
     @Serializable data class NewAddress(val accountId: String) : SettingsPage
     @Serializable data class Address(val accountId: String, val address: String) : SettingsPage
+    /** An account's Mail group: Always Bcc, the folders it uses and its shared mailboxes. */
+    @Serializable data class AlwaysBcc(val accountId: String) : SettingsPage
+    @Serializable data class MailboxBehaviors(val accountId: String) : SettingsPage
+    @Serializable data class SharedMailboxes(val accountId: String) : SettingsPage
+    /** What the account signs and encrypts with, its OpenPGP key's own page, and importing a key or a certificate. */
+    @Serializable data class Security(val accountId: String) : SettingsPage
+    @Serializable data class SecurityKey(val accountId: String) : SettingsPage
+    @Serializable data class ImportKey(val accountId: String) : SettingsPage
+    @Serializable data class ImportCertificate(val accountId: String) : SettingsPage
+    /** People's OpenPGP keys, one of them, and importing one. */
+    @Serializable data object Keys : SettingsPage
+    @Serializable data class Key(val fingerprint: String) : SettingsPage
+    @Serializable data object ImportPublicKey : SettingsPage
     @Serializable data object Notifications : SettingsPage
+    /** Every account's mail filters, and the one being made or changed (`AppState.filterForm`). */
+    @Serializable data object Filters : SettingsPage
+    @Serializable data object Filter : SettingsPage
     @Serializable data object BlockedSenders : SettingsPage
     @Serializable data object Appearance : SettingsPage
     @Serializable data object ProfilePictures : SettingsPage
     /** The senders and domains whose remote images always load. */
     @Serializable data object ImagesFrom : SettingsPage
     @Serializable data object Privacy : SettingsPage
+    /** Privacy & Security › Gatekeeper: its switch for each account. */
+    @Serializable data object Gatekeeper : SettingsPage
     @Serializable data object About : SettingsPage
     /** Settings › Spaces. */
     @Serializable data object Spaces : SettingsPage
@@ -66,8 +93,8 @@ sealed interface SettingsPage {
     companion object {
         /**
          * Debug builds open a page of Settings at launch, for screenshots: `--es present settings
-         * --es settings account|personal|signed-out|signature|addresses|addresses-imap|address|new-address|notifications|
-         * appearance|profile-pictures|images-from|privacy|about|spaces`
+         * --es settings account|personal|signed-out|signature|addresses|addresses-imap|address|new-address|always-bcc|mailbox-behaviors|security|security-none|security-key|import-key|import-certificate|keys|key|key-changed|notifications|filters|
+         * appearance|profile-pictures|images-from|privacy|gatekeeper|about|spaces`
          * (`signed-out`: the account with its own servers, its password refused).
          */
         fun atLaunch(name: String?, work: String, personal: String): List<SettingsPage> = when (name) {
@@ -78,13 +105,25 @@ sealed interface SettingsPage {
             "addresses-imap" -> listOf(Account(personal), Addresses(personal))
             "address" -> listOf(Account(work), Addresses(work), Address(work, "luan@gjokaj.dev"))
             "new-address" -> listOf(Account(personal), Addresses(personal), NewAddress(personal))
+            "always-bcc" -> listOf(Account(work), AlwaysBcc(work))
+            "mailbox-behaviors" -> listOf(Account(personal), MailboxBehaviors(personal))
+            "security" -> listOf(Account(work), Security(work))
+            "security-none" -> listOf(Account(personal), Security(personal))
+            "security-key" -> listOf(Account(work), Security(work), SecurityKey(work))
+            "import-key" -> listOf(Account(personal), Security(personal), ImportKey(personal))
+            "import-certificate" -> listOf(Account(personal), Security(personal), ImportCertificate(personal))
+            "keys" -> listOf(Keys)
+            "key" -> listOf(Keys, Key(SampleSecurity.JONAH_KEY))
+            "key-changed" -> listOf(Keys, Key(SampleSecurity.ANA_NEW_KEY))
             "signed-out" -> listOf(Account(personal))
             "notifications" -> listOf(Notifications)
+            "filters" -> listOf(Filters)
             "blocked" -> listOf(BlockedSenders)
             "appearance" -> listOf(Appearance)
             "profile-pictures" -> listOf(Appearance, ProfilePictures)
             "images-from" -> listOf(Appearance, ImagesFrom)
             "privacy" -> listOf(Privacy)
+            "gatekeeper" -> listOf(Privacy, Gatekeeper)
             "about" -> listOf(About)
             "spaces" -> listOf(Spaces)
             else -> emptyList()
@@ -150,6 +189,8 @@ private fun SettingsNav(model: AppModel, state: AppState, nav: NavHostController
             SettingsOpening.Home -> SettingsPage.Home
             is SettingsOpening.Addresses -> SettingsPage.Addresses(opening.accountId)
             is SettingsOpening.NewSignature -> SettingsPage.Signature(opening.accountId, null)
+            is SettingsOpening.Key -> SettingsPage.Key(opening.fingerprint)
+            is SettingsOpening.Security -> SettingsPage.Security(opening.accountId)
         }
     }
     val back: () -> Unit = { if (!nav.popBackStack()) close() }
@@ -160,6 +201,10 @@ private fun SettingsNav(model: AppModel, state: AppState, nav: NavHostController
     }
     NavHost(nav, startDestination = start) {
         composable<SettingsPage.Home> {
+            LaunchedEffect(Unit) {
+                model.loadKeyBook()
+                model.loadFilters()
+            }
             SettingsView(
                 state,
                 SettingsActions(
@@ -187,7 +232,32 @@ private fun SettingsNav(model: AppModel, state: AppState, nav: NavHostController
             val page = entry.toRoute<SettingsPage.Address>()
             AddressScreen(model, state, page.accountId, page.address, back)
         }
+        composable<SettingsPage.AlwaysBcc> { entry -> AlwaysBccScreen(model, state, entry.toRoute<SettingsPage.AlwaysBcc>().accountId, back) }
+        composable<SettingsPage.MailboxBehaviors> { entry ->
+            MailboxBehaviorsScreen(model, state, entry.toRoute<SettingsPage.MailboxBehaviors>().accountId, back)
+        }
+        composable<SettingsPage.SharedMailboxes> { entry ->
+            SharedMailboxesScreen(model, state, entry.toRoute<SettingsPage.SharedMailboxes>().accountId, back)
+        }
+        composable<SettingsPage.Security> { entry ->
+            SecurityScreen(model, state, entry.toRoute<SettingsPage.Security>().accountId, isStart(entry), open, back)
+        }
+        composable<SettingsPage.SecurityKey> { entry -> SecurityKeyScreen(model, state, entry.toRoute<SettingsPage.SecurityKey>().accountId, back) }
+        composable<SettingsPage.ImportKey> { entry -> ImportKeyScreen(model, entry.toRoute<SettingsPage.ImportKey>().accountId, back) }
+        composable<SettingsPage.ImportCertificate> { entry ->
+            ImportCertificateScreen(model, entry.toRoute<SettingsPage.ImportCertificate>().accountId, back)
+        }
+        composable<SettingsPage.Keys> { KeysScreen(model, state, open, back) }
+        composable<SettingsPage.Key> { entry -> KeyScreen(model, entry.toRoute<SettingsPage.Key>().fingerprint, isStart(entry), back) }
+        composable<SettingsPage.ImportPublicKey> { ImportPublicKeyScreen(model, back) }
         composable<SettingsPage.Notifications> { NotificationSettingsScreen(model, state, back) }
+        composable<SettingsPage.Filters> { FiltersScreen(model, state, openForm = { open(SettingsPage.Filter) }, onBack = back) }
+        composable<SettingsPage.Filter> {
+            // Kept while the page goes, once the filter is saved, deleted or its account is gone.
+            var form by remember { mutableStateOf(state.filterForm) }
+            LaunchedEffect(state.filterForm) { if (state.filterForm == null) back() else form = state.filterForm }
+            form?.let { FilterFormScreen(model, state, it, SheetLeading.Back, back) }
+        }
         composable<SettingsPage.BlockedSenders> {
             BlockedSendersScreen(
                 state = state,
@@ -199,7 +269,8 @@ private fun SettingsNav(model: AppModel, state: AppState, nav: NavHostController
         composable<SettingsPage.Appearance> { AppearanceSettingsScreen(model, state, open, back) }
         composable<SettingsPage.ProfilePictures> { ProfilePicturesScreen(model, state, back) }
         composable<SettingsPage.ImagesFrom> { ImagesFromScreen(model, state, back) }
-        composable<SettingsPage.Privacy> { PrivacySettingsScreen(model, state, back) }
+        composable<SettingsPage.Privacy> { PrivacySettingsScreen(model, state, open, back) }
+        composable<SettingsPage.Gatekeeper> { GatekeeperSettingsScreen(model, state, back) }
         composable<SettingsPage.About> { AboutScreen(model, back) }
         composable<SettingsPage.Spaces> { SpacesSettingsScreen(model, state, back) }
     }

@@ -86,7 +86,7 @@ fun BackupGroup(model: AppModel, state: AppState) {
     LaunchedEffect(Unit) {
         if (!BuildConfig.DEBUG || !SettingsPage.showsBackupReview || pending != null) return@LaunchedEffect
         SettingsPage.showsBackupReview = false
-        val review = BackupReview(listOf("luan@riangle.com"), listOf("team@example.com"), listOf("luan@gjokaj.dev"))
+        val review = BackupReview(listOf("luan@riangle.com"), listOf("team@example.com"), listOf("luan@gjokaj.dev"), filters = 3u, trashFilters = 1u)
         pending = PendingBackupImport(model.settingsBackupFileName(), ByteArray(0), review)
     }
 
@@ -124,7 +124,7 @@ fun BackupGroup(model: AppModel, state: AppState) {
 private const val JSON = "application/json"
 
 /** The name the person sees for a picked document, as its provider gives it; null without one. */
-private fun ContentResolver.displayName(uri: Uri): String? = try {
+internal fun ContentResolver.displayName(uri: Uri): String? = try {
     query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
     }

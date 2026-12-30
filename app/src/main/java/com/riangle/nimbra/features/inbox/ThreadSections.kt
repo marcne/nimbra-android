@@ -56,6 +56,7 @@ fun LazyListScope.threadSections(
     time: ((ThreadRow) -> String?)? = null,
     swipes: ThreadSwipes? = null,
     mailbox: Mailbox = Mailbox.Inbox,
+    canSnooze: Boolean = true,
     menu: ((ThreadRow, ThreadKey) -> List<RowMenuItem>)? = null,
     accountOf: (ThreadRow) -> String = { it.accountId.orEmpty() },
     inDrafts: Boolean = false,
@@ -70,7 +71,7 @@ fun LazyListScope.threadSections(
         val inset = LocalListInset.current
         val key = ThreadKey(accountOf(row), row.id)
         // Selecting: a tap picks the row; it neither opens nor swipes, and has no menu.
-        val swiped = if (selecting == null) swipes?.row(row, key, mailbox) else null
+        val swiped = if (selecting == null) swipes?.row(row, key, mailbox, canSnooze) else null
         val leading = swiped?.leading.orEmpty()
         val trailing = swiped?.trailing.orEmpty()
         val items = if (selecting == null) menu?.invoke(row, key).orEmpty() else emptyList()
@@ -83,6 +84,7 @@ fun LazyListScope.threadSections(
                 ThreadRowView(
                     row = row,
                     onClick = { if (selecting != null) selecting.toggle(key) else onOpen(row) },
+                    accountId = key.accountId,
                     labels = shownLabels,
                     labelDot = shownLabels.firstOrNull()?.let { name -> engineColor(labelColors?.invoke(name, key.accountId)) },
                     pill = pill?.invoke(row),
@@ -138,7 +140,7 @@ fun LazyListScope.threadSections(
  * of the same name for (Snooze…).
  */
 @Composable
-private fun rowActions(items: List<RowMenuItem>, swipes: List<SwipeAction>): List<CustomAccessibilityAction> {
+internal fun rowActions(items: List<RowMenuItem>, swipes: List<SwipeAction>): List<CustomAccessibilityAction> {
     val menu = items.map { item ->
         CustomAccessibilityAction(item.words()) {
             item.run()
@@ -155,7 +157,7 @@ private fun rowActions(items: List<RowMenuItem>, swipes: List<SwipeAction>): Lis
 }
 
 @Composable
-private fun SectionHeaderRow(@StringRes title: Int) {
+internal fun SectionHeaderRow(@StringRes title: Int) {
     SectionHeader(stringResource(title), Modifier.padding(start = 20.dp, end = 20.dp, top = if (ShortScreen.on) 4.dp else 8.dp, bottom = if (ShortScreen.on) 2.dp else 6.dp))
 }
 

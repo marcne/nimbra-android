@@ -13,6 +13,24 @@ import kotlinx.coroutines.launch
 /** The colours an account or a label can be given, in the Mac's order (Gmail's own); none until the engine is open. */
 fun AppModel.palette(): List<PaletteColor> = host?.functions?.colorPalette().orEmpty()
 
+/**
+ * The colours accounts that chose none take, in turn: [palette]'s, in the Mac's order
+ * (`AUTOMATIC`), so that the first few are easy to tell apart (the palette's own puts green
+ * beside mint).
+ */
+val AUTOMATIC_ACCOUNT_COLORS: List<String> = listOf(
+    "#fb4c2f", // Red
+    "#4a86e8", // Blue
+    "#fad165", // Yellow
+    "#16a766", // Green
+    "#a479e2", // Purple
+    "#ffad47", // Orange
+    "#2da2bb", // Teal
+    "#f691b3", // Pink
+    "#43d692", // Mint
+    "#999999", // Gray
+)
+
 // Name and colour
 
 /**
@@ -60,14 +78,14 @@ fun AppModel.pickAccountColor(id: String, color: String?) {
  * (Settings › Appearance › Account colors), as the Mac's `stripe_hex` gives it ([accountStripes]).
  * Null with one account, which has no rows to tell apart, and for an account no longer there.
  */
-fun AppModel.accountStripe(id: String): String? = accountStripes(_state.value.accounts, palette().map { it.hex })[id]
+fun AppModel.accountStripe(id: String): String? = accountStripes(_state.value.allAccounts)[id]
 
 /** Each account's colour for its rows in a list of several accounts ([accountStripe]): none with one account. */
-fun accountStripes(accounts: List<com.riangle.nimbra.core.Account>, palette: List<String>): Map<String, String> {
+fun accountStripes(accounts: List<com.riangle.nimbra.core.Account>): Map<String, String> {
     if (accounts.size < 2) return emptyMap()
     val chosen = accounts.map { it.color }
     return buildMap {
-        accounts.forEachIndexed { index, account -> accountStripe(chosen, index, palette)?.let { put(account.id, it) } }
+        accounts.forEachIndexed { index, account -> accountStripe(chosen, index, AUTOMATIC_ACCOUNT_COLORS)?.let { put(account.id, it) } }
     }
 }
 
@@ -93,8 +111,9 @@ private suspend fun AppModel.rereadLook(id: String) {
     changeAccount(id) { it.copy(nickname = kept.nickname, color = kept.color) }
 }
 
-private fun AppModel.changeAccount(id: String, change: (com.riangle.nimbra.core.Account) -> com.riangle.nimbra.core.Account) =
-    _state.update { state -> state.copy(accounts = state.accounts.map { if (it.id == id) change(it) else it }) }
+/** Changes an account as shown, on or off, until the engine lists them again. */
+internal fun AppModel.changeAccount(id: String, change: (com.riangle.nimbra.core.Account) -> com.riangle.nimbra.core.Account) =
+    _state.update { state -> state.copy(allAccounts = state.allAccounts.map { if (it.id == id) change(it) else it }) }
 
 // Label colours
 
@@ -137,9 +156,8 @@ suspend fun AppModel.loadStorage() {
 
 /**
  * Clears what one account keeps on this phone, as Privacy's Clear does for every account: its
- * lists and threads, snoozes and reminders kept here, what waits for the connection, its
- * blocked senders and learnt addresses. Its mail on the server, its sign-in and its settings
- * stay; its mailboxes download again as they are opened. Whether it was cleared. Disk.
+ * lists and threads, its blocked senders and learnt addresses. Its mail on the server, its
+ * sign-in, its settings, its snoozes and what waits to be sent stay; its mailboxes download again as they are opened. Whether it was cleared. Disk.
  */
 suspend fun AppModel.clearAccountMail(id: String): Boolean {
     if (id in _state.value.settings.clearingAccounts) return false
@@ -153,7 +171,6 @@ suspend fun AppModel.clearAccountMail(id: String): Boolean {
             state.copy(
                 listings = state.listings.filterKeys { it.accountId != id },
                 opened = state.opened.filterKeys { it.accountId != id },
-                snoozes = state.snoozes - id,
                 blockedSenders = state.blockedSenders - id,
                 // A chosen picture stays; the provider's comes back as the engine has it.
                 accountPictures = if (id in pictures.chosen) pictures else pictures.copy(photos = pictures.photos - id),

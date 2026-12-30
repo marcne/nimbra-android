@@ -12,8 +12,15 @@ import kotlinx.coroutines.launch
 /** Reads the engine's preferences. Disk. Null when they could not be read. */
 internal suspend fun AppModel.loadPreferences(): Preferences? {
     val read = engine(null) { it.preferences() } ?: return null
-    _state.update { it.copy(preferences = read) }
+    keepPreferences(read)
     return read
+}
+
+/** The preferences as the engine has them (with [also]); lists follow when they group otherwise than shown. */
+internal fun AppModel.keepPreferences(read: Preferences, also: (AppState) -> AppState = { it }) {
+    val before = _state.value.preferences
+    _state.update { also(it.copy(preferences = read)) }
+    if (before != null && before.conversations != read.conversations) work.launch { rowsChanged() }
 }
 
 /**
@@ -48,6 +55,11 @@ internal suspend fun AppModel.updatePreference(change: (Preferences) -> Preferen
     if (changed.readerImages != before.readerImages) {
         // Images in the reader on or off: everywhere at once, no conversation kept otherwise.
         _state.update { it.copy(readerImagesFlipped = emptySet()) }
+    }
+    if (changed.conversations != before.conversations) rowsChanged()
+    if (changed.notifyAllFolders != before.notifyAllFolders) {
+        // Every pushed account's push is made again for the folders it now covers.
+        syncPush(renewing = _state.value.accounts.map { it.id }.toSet())
     }
     if (changed.badgeAllFolders && !before.badgeAllFolders) {
         // Counted at once, so the badge has them before the next check for mail.
@@ -116,6 +128,10 @@ sealed interface SettingsOpening {
     data object Home : SettingsOpening
     data class Addresses(val accountId: String) : SettingsOpening
     data class NewSignature(val accountId: String) : SettingsOpening
+    /** A key in the key book (a message's seal, Compare fingerprint). */
+    data class Key(val fingerprint: String) : SettingsOpening
+    /** An account's Security (a locked message, a message its account has no key for). */
+    data class Security(val accountId: String) : SettingsOpening
 }
 
 /** Opens 08 · Settings ([opening] says where): what it lists is read again as it opens. */
@@ -132,9 +148,19 @@ fun AppModel.openSettings(opening: SettingsOpening = SettingsOpening.Home) {
 /** Closes Settings (its sheet dismissed). */
 fun AppModel.closeSettings() = _state.update { it.copy(showsSettings = false) }
 
-/** Settings' sheet went away: Add account opens then, when it was asked for (one sheet cannot open over the other). */
+/**
+ * Settings' sheet went away: Add account opens then, when it was asked for (one sheet cannot open
+ * over the other). Else a message that could not be saved there ([AppModel.unsavedComposers]) is
+ * shown again.
+ */
 fun AppModel.settingsClosed() {
-    if (!addsAccountAfterSettings || _state.value.showsSettings) return
+    if (_state.value.showsSettings) return
+    if (!addsAccountAfterSettings) {
+        // A key or certificate may have come or gone: the menu of what is written follows.
+        _state.value.composer?.let { open -> work.launch { loadSecurity(open) } }
+        showUnsaved()
+        return
+    }
     addsAccountAfterSettings = false
     addAccount(AddAccountStart.Providers)
 }
@@ -151,10 +177,10 @@ fun AppModel.addAccountFromSettings() {
  */
 internal suspend fun AppModel.removeAccountInSettings(id: String): Boolean {
     removeAccountNow(id)
-    val removed = _state.value.accounts.none { it.id == id }
+    val removed = _state.value.allAccounts.none { it.id == id }
     if (removed) {
         _state.update { it.copy(signatures = it.signatures - id) }
-        if (_state.value.accounts.isEmpty()) _state.update { it.copy(showsSettings = false) }
+        if (_state.value.allAccounts.isEmpty()) _state.update { it.copy(showsSettings = false) }
     }
     return removed
 }

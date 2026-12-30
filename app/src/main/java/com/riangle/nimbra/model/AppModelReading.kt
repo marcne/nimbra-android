@@ -1,19 +1,19 @@
 package com.riangle.nimbra.model
 
+import com.riangle.nimbra.R
 import com.riangle.nimbra.core.ActionOutcome
 import com.riangle.nimbra.core.AttachmentInfo
 import com.riangle.nimbra.core.Authenticity
+import com.riangle.nimbra.core.EncryptionState
 import com.riangle.nimbra.core.MailMessage
 import com.riangle.nimbra.core.MailThread
 import com.riangle.nimbra.core.Mailbox
 import com.riangle.nimbra.core.MessageBin
 import com.riangle.nimbra.core.ThreadAction
 import com.riangle.nimbra.core.ThreadRow
-import com.riangle.nimbra.R
 import com.riangle.nimbra.engine.EngineFunctions
 import com.riangle.nimbra.engine.MailEngine
 import com.riangle.nimbra.engine.MailError
-import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,10 +108,11 @@ internal const val INBOX_READ_AHEAD = 10
 
 /**
  * Reads each thread the device does not keep yet from the server and keeps it, one at a time.
- * Not marked read, and nothing shown changes. Null when there is nothing.
+ * Not marked read, and nothing shown changes. A message listed on its own has nowhere to be kept,
+ * and is left out. Null when there is nothing.
  */
 private fun AppModel.keepAhead(keys: List<ThreadKey>): Job? {
-    val ahead = keys.filter { it.accountId.isNotEmpty() && _state.value.opened[it]?.messages.isNullOrEmpty() }
+    val ahead = keys.filter { it.accountId.isNotEmpty() && !it.isMessage && _state.value.opened[it]?.messages.isNullOrEmpty() }
     val host = host ?: return null
     if (ahead.isEmpty()) return null
     return work.launch {
@@ -132,7 +133,7 @@ private fun AppModel.keepAhead(keys: List<ThreadKey>): Job? {
 /** Preferences as reading follows them. Disk. */
 internal suspend fun AppModel.loadReadingOptions() {
     val read = engine(null) { it.preferences() to it.markReadAfterMs() } ?: return
-    _state.update { it.copy(preferences = read.first, readingOptions = ReadingOptions.of(read.first, read.second)) }
+    keepPreferences(read.first) { it.copy(readingOptions = ReadingOptions.of(read.first, read.second)) }
 }
 
 /**
@@ -164,9 +165,9 @@ suspend fun AppModel.loadMessages(key: ThreadKey) {
     val host = host ?: return
     if (_state.value.thread(key) == null) return
     _state.update { it.copy(unreadable = it.unreadable - key, unreadableReasons = it.unreadableReasons - key) }
-    val work: (MailEngine) -> MailThread = { engine ->
-        engine.cachedThread(key.accountId, key.threadId) ?: engine.readThread(key.accountId, key.threadId)
-    }
+    // One already read stays as it is: a message's own is not kept, so offline it is still here.
+    if (key.isMessage && _state.value.opened[key]?.messages?.isNotEmpty() == true) return
+    val work: (MailEngine) -> MailThread = { it.threadOf(key) }
     // Why it failed, to show in place; none for the connection, which the thread says itself.
     var reason: Words? = null
     val read = try {
@@ -198,6 +199,7 @@ suspend fun AppModel.loadMessages(key: ThreadKey) {
         val arranged = summary.arranged(read.messages, bin)
         val latest = arranged.messages.last()
         val row = arranged.row.copy(
+            subject = protectedSubject(arranged.messages, arranged.row.subject),
             messageCount = arranged.messages.size.toUInt(),
             sender = latest.from.name,
             senderAddress = latest.from.address,
@@ -229,14 +231,40 @@ fun AppModel.switchView(message: MailMessage) = _state.update {
  * Whether a message's remote images load: the original view follows Preferences (Load remote
  * images, or a sender whose images always load and whose message passed DMARC: the engine's
  * `imagesLoad`), the reader asks every time, as on the Mac. The user's own copies follow the
- * plain setting. "Load images" allows them for the session.
+ * plain setting. "Load images" allows them for the session: the only way in Spam and Trash
+ * ([isBinned]), and in a conversation with a message S/MIME decrypted ([isChangeable]) unless
+ * its sender is listed and passed DMARC.
  */
-fun AppState.loadsImages(message: MailMessage, functions: EngineFunctions): Boolean {
+fun AppState.loadsImages(message: MailMessage, thread: ThreadKey, functions: EngineFunctions): Boolean {
     if (message.id in imagesAllowed) return true
-    if (!showsOriginal(message)) return false
-    if (message.ownCopy) return readingOptions.loadImages
-    val rule = (preferences ?: standardPreferences).copy(loadImages = readingOptions.loadImages, imagesFrom = readingOptions.imagesFrom)
+    if (!showsOriginal(message) || isBinned(message, thread)) return false
+    val loadImages = readingOptions.loadImages && conversation(message, thread).none { it.isChangeable }
+    if (message.ownCopy) return loadImages
+    if (message.isChangeable && message.authenticity != Authenticity.PASS) return false
+    val rule = (preferences ?: standardPreferences).copy(loadImages = loadImages, imagesFrom = readingOptions.imagesFrom)
     return functions.imagesLoad(rule, message.from.address, message.authenticity)
+}
+
+/**
+ * Whether a message is in Spam or Trash, or its conversation in Spam, wherever it is open (a
+ * search finds it too): an image loading there tells a spammer that someone reads the address.
+ * Trash counts because spam is deleted into it. A conversation with only some message deleted
+ * is not, but that message is.
+ */
+fun AppState.isBinned(message: MailMessage, thread: ThreadKey): Boolean =
+    message.bin != null || conversation(message, thread).any { it.bin == MessageBin.SPAM } || isListedOnlyInBins(thread)
+
+/** A message with the others of its conversation, those set aside too. */
+private fun AppState.conversation(message: MailMessage, thread: ThreadKey): List<MailMessage> =
+    listOf(message) + opened[thread]?.let { it.messages + it.aside }.orEmpty()
+
+/**
+ * Whether every list a thread is in is a Trash or a Spam: for messages that do not say where
+ * they are (kept before they did, or a shared mailbox's, whose folders are its own).
+ */
+private fun AppState.isListedOnlyInBins(key: ThreadKey): Boolean {
+    val lists = listingsOf(key)
+    return lists.isNotEmpty() && lists.all { binOf(actsAs(it)) != null }
 }
 
 // Images in the reader
@@ -259,7 +287,7 @@ fun AppModel.flipReaderImages(thread: ThreadKey) = _state.update {
  */
 fun AppState.readerLoadsImages(message: MailMessage, thread: ThreadKey, functions: EngineFunctions): Boolean {
     if (!readerImagesShown(thread)) return false
-    return loadsImages(message, functions) || !readingOptions.readerImages
+    return loadsImages(message, thread, functions) || !readingOptions.readerImages
 }
 
 /** "Load images": this message's remote images, for the session. */
@@ -268,10 +296,11 @@ fun AppModel.allowImages(message: MailMessage) = _state.update { it.copy(imagesA
 /**
  * What "Always from" adds to the senders whose images always load for this message: its
  * address, and its domain. Empty unless the message passed DMARC (a forged sender is never
- * trusted), is someone else's, and its sender is not listed already.
+ * trusted), is someone else's, is not in Spam or Trash (where the list loads nothing), and its
+ * sender is not listed already.
  */
-fun AppState.alwaysLoadChoices(message: MailMessage, functions: EngineFunctions): List<ImagesSource> {
-    if (message.authenticity != Authenticity.PASS || message.ownCopy ||
+fun AppState.alwaysLoadChoices(message: MailMessage, thread: ThreadKey, functions: EngineFunctions): List<ImagesSource> {
+    if (message.authenticity != Authenticity.PASS || message.ownCopy || isBinned(message, thread) ||
         functions.imagesListed(readingOptions.imagesFrom, message.from.address)
     ) {
         return emptyList()
@@ -285,8 +314,8 @@ fun AppState.alwaysLoadChoices(message: MailMessage, functions: EngineFunctions)
  * Always loads remote images from the message's sender or their domain: added to Preferences
  * (read again first, so nothing else changes), and the message's load at once.
  */
-fun AppModel.alwaysLoadImages(source: ImagesSource, message: MailMessage) {
-    if (source !in _state.value.alwaysLoadChoices(message, functions)) return
+fun AppModel.alwaysLoadImages(source: ImagesSource, message: MailMessage, thread: ThreadKey) {
+    if (source !in _state.value.alwaysLoadChoices(message, thread, functions)) return
     allowImages(message)
     work.launch {
         val preferences = loadPreferences() ?: return@launch
@@ -316,17 +345,22 @@ private const val REMOTE_IMAGES_KEPT = 200
 // Files
 
 /**
- * Downloads an attachment into a protected file of its own for opening and sharing
- * ([AttachmentFiles]). Network. Null when it failed (said in a notice).
+ * Downloads an attachment for opening and sharing: into a protected file of its own
+ * ([AttachmentFiles]), or for an encrypted message kept in memory only ([SealedFiles]). Network. Null when it failed (said in a notice).
  */
-suspend fun AppModel.attachmentFile(attachment: AttachmentInfo, key: ThreadKey): File? {
+suspend fun AppModel.attachmentFile(attachment: AttachmentInfo, key: ThreadKey): HandedFile? {
     val data = engine(key.accountId, report = true) {
         it.downloadAttachment(key.accountId, attachment.messageId, attachment.attachmentId)
     } ?: return null
     reached(key.accountId)
     val files = files ?: return null
+    // Anything but a message known to have come in the clear stays off the disk.
+    val message = _state.value.opened[key]?.withAside?.messages?.firstOrNull { it.messageId == attachment.messageId }
+    if (message == null || (message.security?.encryption ?: EncryptionState.NONE) != EncryptionState.NONE) {
+        return SealedFiles.keep(data, attachment.name, files.fallbackName, key)
+    }
     return try {
-        withContext(Dispatchers.IO) { files.write(data, attachment.name, key) }
+        HandedFile.OnDisk(withContext(Dispatchers.IO) { files.write(data, attachment.name, key) })
     } catch (error: IOException) {
         _state.update { it.copy(alert = MailError.Worded(R.string.attachment_not_opened)) }
         null
@@ -335,6 +369,7 @@ suspend fun AppModel.attachmentFile(attachment: AttachmentInfo, key: ThreadKey):
 
 /** Removes the files written for a thread: it was left. */
 fun AppModel.removeAttachmentFiles(key: ThreadKey) {
+    SealedFiles.remove(key)
     val files = files ?: return
     work.launch(Dispatchers.IO) { files.remove(key) }
 }
@@ -348,6 +383,8 @@ data class Removal(
     val inverse: ThreadAction,
     /** Where it was listed, to show it there again at once. */
     val places: List<Place>,
+    /** It waited for an answer in Gatekeeper: back, it does again once looked up. */
+    val waited: Boolean = false,
 ) {
     data class Place(val listing: ListingKey, val index: Int, val row: ThreadRow)
 }
@@ -379,18 +416,20 @@ internal fun AppState.listingsOf(key: ThreadKey): List<ListingKey> =
     listings.filter { (listing, value) -> value.threads.any { it.isThread(key, listing) } }.map { it.key }
 
 /** Whether the thread is listed in an inbox (its account's, a split category, or every account's). */
-fun AppState.isListedInInbox(key: ThreadKey): Boolean = listingsOf(key).any { it.mailbox.isInbox }
-
-private val Mailbox.isInbox: Boolean get() = this is Mailbox.Split || this == Mailbox.Inbox
+fun AppState.isListedInInbox(key: ThreadKey): Boolean = listingsOf(key).any { actsAs(it).isInboxLike }
 
 /**
  * Which messages a thread shows where it is open: in Trash only those in Trash, in Spam only
  * those in Spam, anywhere else neither ([OpenedThread.arranged]).
  */
-fun AppState.bin(openedIn: ThreadKey): MessageBin? = when (outsideInbox(openedIn)) {
-    Mailbox.Trash -> MessageBin.TRASH
-    Mailbox.Spam -> MessageBin.SPAM
-    else -> null
+fun AppState.bin(openedIn: ThreadKey): MessageBin? {
+    // None of a shared mailbox's messages is binned, in its own Trash and Spam either.
+    if (sharedGroup(openedIn) != null) return null
+    return when (outsideInbox(openedIn)) {
+        Mailbox.Trash -> MessageBin.TRASH
+        Mailbox.Spam -> MessageBin.SPAM
+        else -> null
+    }
 }
 
 /**
@@ -398,8 +437,8 @@ fun AppState.bin(openedIn: ThreadKey): MessageBin? = when (outsideInbox(openedIn
  * where Move to Inbox applies. Null when it is in an inbox.
  */
 fun AppState.outsideInbox(key: ThreadKey): Mailbox? {
-    val boxes = listingsOf(key).map { it.mailbox }
-    if (boxes.any { it.isInbox }) return null
+    val boxes = listingsOf(key).map(::actsAs)
+    if (boxes.any { it.isInboxLike }) return null
     return boxes.firstOrNull { it != Mailbox.Starred && it != Mailbox.Important }
 }
 
@@ -418,7 +457,7 @@ suspend fun AppModel.moveToInbox(key: ThreadKey): Removal? {
     }
     val leaves = from.takeIf { it == Mailbox.Trash || it == Mailbox.Spam || it == Mailbox.Done }
     val places = state.listings.mapNotNull { (listing, value) ->
-        if (listing.accountId != key.accountId || listing.mailbox != leaves) return@mapNotNull null
+        if (listing.accountId != key.accountId || state.actsAs(listing) != leaves) return@mapNotNull null
         val index = value.threads.indexOfFirst { it.isThread(key, listing) }
         if (index < 0) null else Removal.Place(listing, index, value.threads[index])
     }
@@ -459,9 +498,10 @@ private suspend fun AppModel.removeUndoably(key: ThreadKey, action: ThreadAction
         val index = value.threads.indexOfFirst { it.isThread(key, listing) }
         if (index < 0) null else Removal.Place(listing, index, value.threads[index])
     }
+    val waited = _state.value.waitingRow(key) != null
     act(key, action, removes = true) ?: return null
     val inverse = functions.undoAction(action) ?: return null
-    val removal = Removal(key, inverse, places)
+    val removal = Removal(key, inverse, places, waited)
     show(Toast(what)) { undo(removal) }
     return removal
 }
@@ -481,5 +521,5 @@ suspend fun AppModel.undo(removal: Removal) {
             listings + (place.listing to listing.copy(threads = threads))
         })
     }
-    if (act(removal.key, removal.inverse) == null) remove(removal.key)
+    if (act(removal.key, removal.inverse) == null) remove(removal.key) else if (removal.waited) checkWaiting(removal.key.accountId)
 }
